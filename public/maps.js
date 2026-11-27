@@ -1,4 +1,4 @@
-// Map adapter: Google Maps when an API key is configured, Leaflet/OpenStreetMap otherwise.
+// Map adapter: Apple Maps (MapKit JS) or Google Maps when configured, Leaflet/OpenStreetMap otherwise.
 // Points are always [lat, lng]. Bounds are [[south, west], [north, east]].
 (function (root) {
   const Maps = { provider: null };
@@ -21,22 +21,53 @@
     return [(s + n) / 2, (w + e) / 2];
   };
 
-  // Load Google Maps if the server has a key; otherwise use Leaflet.
+  function loadScript(src, attrs) {
+    return new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.async = true;
+      Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, v));
+      el.onerror = reject;
+      document.head.appendChild(el);
+    });
+  }
+  const timeout = (ms) => new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms));
+
+  // Apple Maps if the server has MapKit set up, then Google Maps, then OpenStreetMap.
   Maps.ready = (async () => {
-    let key = '';
-    try { key = (await (await fetch('/api/config')).json()).googleMapsKey || ''; } catch { /* offline */ }
-    if (key) {
+    let cfg = {};
+    try { cfg = await (await fetch('/api/config')).json(); } catch { /* offline */ }
+
+    if (cfg.appleMaps) {
       try {
+        await Promise.race([timeout(15000), new Promise((resolve, reject) => {
+          window.__mkReady = resolve;
+          loadScript('https://cdn.apple-mapkit.com/mk/5.x.x/mapkit.core.js', {
+            crossorigin: 'anonymous', 'data-callback': '__mkReady', 'data-libraries': 'map,annotations,overlays,services',
+          }).catch(reject);
+        })]);
         await new Promise((resolve, reject) => {
+          mapkit.addEventListener('configuration-change', (e) => (e.status === 'Initialized' ? resolve() : null));
+          mapkit.addEventListener('error', (e) => reject(new Error('MapKit: ' + e.status)));
+          mapkit.init({
+            authorizationCallback: (done) => fetch('/api/mapkit-token').then((r) => r.text()).then(done),
+          });
+          setTimeout(resolve, 4000); // older MapKit builds don't send 'Initialized'
+        });
+        Maps.provider = 'apple';
+        return;
+      } catch (e) {
+        console.warn('Apple Maps failed to load, trying the next map', e);
+      }
+    }
+
+    if (cfg.googleMapsKey) {
+      try {
+        await Promise.race([timeout(15000), new Promise((resolve, reject) => {
           window.__gmReady = resolve;
           window.gm_authFailure = () => { console.error('Google Maps key rejected'); };
-          const s = document.createElement('script');
-          s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&loading=async&callback=__gmReady`;
-          s.async = true;
-          s.onerror = reject;
-          document.head.appendChild(s);
-          setTimeout(() => reject(new Error('timeout')), 15000);
-        });
+          loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cfg.googleMapsKey)}&v=weekly&loading=async&callback=__gmReady`).catch(reject);
+        })]);
         Maps.provider = 'google';
         return;
       } catch (e) {
@@ -47,8 +78,136 @@
   })();
 
   Maps.create = function (el) {
+    if (Maps.provider === 'apple') return createApple(el);
     return Maps.provider === 'google' ? createGoogle(el) : createLeaflet(el);
   };
+
+  // ------------------------------------------------------------------ Apple (MapKit JS)
+  function createApple(el) {
+    const mk = mapkit;
+    const coord = ([lat, lng]) => new mk.Coordinate(lat, lng);
+    const map = new mk.Map(el, {
+      showsCompass: mk.FeatureVisibility.Hidden, showsZoomControl: false, showsMapTypeControl: false,
+      showsUserLocationControl: false, showsPointsOfInterest: true, isRotationEnabled: false,
+      center: coord([20, 0]),
+    });
+    let clickFn = null;
+    map.addEventListener('single-tap', (e) => {
+      if (!clickFn) return;
+      const c = map.convertPointOnPageToCoordinate(e.pointOnPage);
+      clickFn(c.latitude, c.longitude);
+    });
+
+    // MapKit has no zoom level, so convert between zoom levels and region spans.
+    const size = () => [el.clientWidth || 360, el.clientHeight || 640];
+    const spanFor = (lat, z) => {
+      const [w, h] = size();
+      const lngDelta = (360 / Math.pow(2, z)) * (w / 256);
+      return new mk.CoordinateSpan((lngDelta * h / w) * Math.cos((lat * Math.PI) / 180), lngDelta);
+    };
+    const style = (s) => new mk.Style({
+      strokeColor: s.color || '#000', strokeOpacity: s.stroke === false ? 0 : (s.opacity ?? 1),
+      lineWidth: s.stroke === false ? 0 : (s.weight ?? 1), fillColor: s.fillColor || '#000', fillOpacity: s.fillOpacity ?? 0.2,
+      lineDash: s.dashArray ? s.dashArray.split(' ').map(Number) : [],
+    });
+    const addOverlay = (o) => { o.enabled = false; map.addOverlay(o); return o; };
+    const rectPts = ([[s, w], [n, e]]) => [coord([s, w]), coord([n, w]), coord([n, e]), coord([s, e])];
+
+    let draftShape = null, draftDots = [];
+
+    return {
+      setView: (p, z) => map.setRegionAnimated(new mk.CoordinateRegion(coord(p), spanFor(p[0], z)), false),
+      fitPoints: (pts) => {
+        const [[s, w], [n, e]] = Maps.boundsOf(pts);
+        const c = coord([(s + n) / 2, (w + e) / 2]);
+        map.setRegionAnimated(new mk.CoordinateRegion(c, new mk.CoordinateSpan((n - s) * 1.3, (e - w) * 1.3)), false);
+      },
+      panTo: (p) => map.setCenterAnimated(coord(p), true),
+      getZoom: () => {
+        const [w] = size();
+        return Math.round(Math.log2((360 * w) / (256 * map.region.span.longitudeDelta)));
+      },
+      getCenter: () => [map.center.latitude, map.center.longitude],
+      contains: (p, inset) => {
+        const r = map.region, k = 0.5 - (inset || 0);
+        return Math.abs(p[0] - r.center.latitude) < r.span.latitudeDelta * k &&
+               Math.abs(p[1] - r.center.longitude) < r.span.longitudeDelta * k;
+      },
+      onClick: (fn) => { clickFn = fn; },
+      resize: () => {},
+      toggleSatellite: () => {
+        const sat = map.mapType === mk.Map.MapTypes.Standard;
+        map.mapType = sat ? mk.Map.MapTypes.Hybrid : mk.Map.MapTypes.Standard;
+        return sat;
+      },
+      search: (q) => new Promise((resolve) => {
+        new mk.Search({ region: map.region }).search(q, (err, data) => {
+          const place = !err && data && data.places && data.places[0];
+          if (!place) return resolve(false);
+          if (place.region) map.setRegionAnimated(place.region);
+          else map.setCenterAnimated(place.coordinate);
+          resolve(true);
+        });
+      }),
+      addRect: (b, s) => {
+        const o = addOverlay(new mk.PolygonOverlay(rectPts(b), { style: style(s) }));
+        return { setStyle: (st) => { o.style = style({ ...s, ...st }); }, remove: () => map.removeOverlay(o) };
+      },
+      addPolygon: (rings, s) => {
+        const pts = rings.map((ring, i) => {
+          let r = ring.map(coord);
+          if (i > 0 && signedArea(ring) * signedArea(rings[0]) > 0) r = r.reverse();
+          return r;
+        });
+        const o = addOverlay(new mk.PolygonOverlay(pts.length === 1 ? pts[0] : pts, { style: style(s) }));
+        return { remove: () => map.removeOverlay(o) };
+      },
+      addMarker: (pos, html) => {
+        let node = null;
+        const a = new mk.Annotation(coord(pos), () => {
+          node = document.createElement('div');
+          node.style.cssText = 'width:44px;height:44px';
+          node.innerHTML = html;
+          return node;
+        }, { anchorOffset: new DOMPoint(0, 22), calloutEnabled: false, enabled: false });
+        map.addAnnotation(a);
+        return {
+          setPos: (p) => { a.coordinate = coord(p); },
+          setHtml: (h) => { html = h; if (node) node.innerHTML = h; },
+          remove: () => map.removeAnnotation(a),
+        };
+      },
+      // Host's area being drawn: a polygon plus draggable corner dots.
+      setDraft: (pts, onChange) => {
+        if (draftShape) map.removeOverlay(draftShape);
+        draftShape = null;
+        for (const a of draftDots) map.removeAnnotation(a);
+        draftDots = [];
+        if (!pts.length) return;
+        const cur = pts.slice();
+        const st = style({ color: '#ffcc33', weight: 3, dashArray: '8 6', fillColor: '#ffcc33', fillOpacity: 0.15 });
+        const drawShape = () => {
+          if (draftShape) map.removeOverlay(draftShape);
+          draftShape = cur.length >= 3 ? new mk.PolygonOverlay(cur.map(coord), { style: st })
+                     : cur.length === 2 ? new mk.PolylineOverlay(cur.map(coord), { style: st }) : null;
+          if (draftShape) addOverlay(draftShape);
+        };
+        drawShape();
+        cur.forEach((pt, i) => {
+          const a = new mk.Annotation(coord(pt), () => {
+            const d = document.createElement('div');
+            d.className = 'vertex';
+            return d;
+          }, { draggable: true, calloutEnabled: false, anchorOffset: new DOMPoint(0, 7) });
+          const sync = () => { const c = a.coordinate; cur[i] = [c.latitude, c.longitude]; drawShape(); };
+          a.addEventListener('dragging', sync);
+          a.addEventListener('drag-end', () => { sync(); onChange(cur.slice()); });
+          map.addAnnotation(a);
+          draftDots.push(a);
+        });
+      },
+    };
+  }
 
   // ------------------------------------------------------------------ Google
   function createGoogle(el) {

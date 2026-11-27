@@ -50,8 +50,43 @@ app.use('/vendor/leaflet', express.static(path.join(__dirname, 'node_modules/lea
 
 const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
 
-// Google Maps browser key (restrict it to your site's domain in Google Cloud Console).
-app.get('/api/config', (req, res) => res.json({ googleMapsKey: process.env.GOOGLE_MAPS_API_KEY || '' }));
+// ---- Map providers
+// Apple Maps (MapKit JS): either paste a ready-made token from the Apple Developer site
+// (APPLE_MAPKIT_TOKEN), or give your Team ID, Key ID and .p8 private key so the server makes tokens.
+const apple = {
+  token: process.env.APPLE_MAPKIT_TOKEN || '',
+  teamId: process.env.APPLE_MAPKIT_TEAM_ID || '',
+  keyId: process.env.APPLE_MAPKIT_KEY_ID || '',
+  privateKey: (process.env.APPLE_MAPKIT_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
+};
+const appleEnabled = !!(apple.token || (apple.teamId && apple.keyId && apple.privateKey));
+
+function makeMapkitToken(origin) {
+  if (apple.token) return apple.token;
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const payload = { iss: apple.teamId, iat: now, exp: now + 60 * 60 };
+  if (origin) payload.origin = origin;
+  const data = b64({ alg: 'ES256', kid: apple.keyId, typ: 'JWT' }) + '.' + b64(payload);
+  const sig = crypto.sign('sha256', Buffer.from(data), { key: apple.privateKey, dsaEncoding: 'ieee-p1363' });
+  return data + '.' + sig.toString('base64url');
+}
+
+app.get('/api/config', (req, res) => res.json({
+  appleMaps: appleEnabled,
+  // Google Maps browser key (restrict it to your site's domain in Google Cloud Console).
+  googleMapsKey: process.env.GOOGLE_MAPS_API_KEY || '',
+}));
+
+app.get('/api/mapkit-token', (req, res) => {
+  if (!appleEnabled) return res.status(404).send('Apple Maps is not set up');
+  try {
+    res.type('text/plain').send(makeMapkitToken(req.headers.origin));
+  } catch (e) {
+    console.error('Could not make MapKit token — check APPLE_MAPKIT_PRIVATE_KEY', e.message);
+    res.status(500).send('MapKit token error');
+  }
+});
 
 app.post('/api/signup', (req, res) => {
   const { username, password, avatar } = req.body || {};

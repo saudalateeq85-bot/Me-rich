@@ -1,12 +1,12 @@
 # 🚩 Land Grab
 
-A real-life running game for you and your friends. The host draws the play area on **Google Maps**, everyone grabs a starting plot, then you **run around in real life**. Your phone's GPS moves you on the map, so you can capture land and steal it from each other.
+A real-life running game for you and your friends. The host draws the play area on **Apple Maps** (or Google Maps), everyone grabs a starting plot, then you **run around in real life**. Your phone's GPS moves you on the map, so you can capture land and steal it from each other.
 
 ## How to play
 
 1. **Sign up / log in** and customize your avatar (skin, hair, eyes, mouth, hat, team color).
 2. **Host a game** to get a 5-letter **room code**, and share it with friends so they can **join**.
-3. The **host makes the map on Google Maps** by searching for a place and tapping corners around it (a park, your block, a campus). Corners can be dragged to adjust. The area gets split into land squares (10–100 m).
+3. The **host makes the map on Apple Maps or Google Maps** by searching for a place and tapping corners around it (a park, your block, a campus). Corners can be dragged to adjust. The area gets split into land squares (10–100 m).
 4. Everyone **taps the map to pick a starting plot**.
 5. The host starts the game, and everyone **runs in real life**:
    - Running outside your land leaves a **trail**.
@@ -16,9 +16,31 @@ A real-life running game for you and your friends. The host draws the play area 
 
 **Test mode** is off by default. The host can turn it on so players move with on-screen arrows or the keyboard (arrow keys/WASD) instead of running. This is only for trying the game at home.
 
-## Google Maps setup
+## Map setup
 
-The map uses Google Maps when a key is set. Without one, it falls back to free OpenStreetMap so the game still works.
+The site uses the first map it finds set up: **Apple Maps**, then **Google Maps**, then free **OpenStreetMap**, which needs no setup.
+
+### Apple Maps (MapKit JS)
+
+You need an [Apple Developer account](https://developer.apple.com/programs/) ($99/year). The maps have a large free daily allowance and no separate billing.
+
+1. In the Apple Developer site, go to **Certificates, Identifiers & Profiles → Identifiers**, click **+**, choose **Maps IDs** and create one (e.g. `maps.com.yourname.landgrab`).
+2. Go to **Keys**, click **+**, tick **MapKit JS**, choose your Maps ID and create the key. **Download the `.p8` file** (you can only download it once) and note the **Key ID**.
+3. Find your **Team ID** in the top-right of the developer site, or under Membership.
+4. Start the server with:
+
+```bash
+APPLE_MAPKIT_TEAM_ID=ABCDE12345 \
+APPLE_MAPKIT_KEY_ID=XYZ987WXYZ \
+APPLE_MAPKIT_PRIVATE_KEY="$(cat AuthKey_XYZ987WXYZ.p8)" \
+npm start
+```
+
+On a hosting site, add those three as environment variables and paste the whole `.p8` file contents as the private key.
+
+Alternatively, create a ready-made **MapKit JS token** in the Apple Developer site (under *Maps → MapKit JS tokens*) and set just `APPLE_MAPKIT_TOKEN=...`. Those tokens expire, so the `.p8` way is easier long term.
+
+### Google Maps
 
 1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a project. Google asks for a billing card, and there is a monthly free allowance.
 2. Enable the **Maps JavaScript API**. Also enable the **Geocoding API** if you want place search.
@@ -45,11 +67,11 @@ Browsers only share GPS location over **HTTPS**, so for real outdoor games you n
 
 - Build command: `npm install`
 - Start command: `npm start`
-- Env vars: `GOOGLE_MAPS_API_KEY` (recommended), `PORT`, and `DATA_DIR` (where accounts are saved; defaults to `./data`)
+- Env vars: the Apple or Google map settings above, `PORT`, and `DATA_DIR` (where accounts are saved; defaults to `./data`)
 
 ## Tech
 
 - `server.js`: Express + Socket.IO. It handles accounts (scrypt-hashed passwords), rooms, the land grid and the capture rules. The server is authoritative.
-- `public/maps.js`: the map layer. It uses Google Maps (roadmap + satellite) when a key is set, otherwise Leaflet/OpenStreetMap.
+- `public/maps.js`: the map layer. It uses Apple Maps (MapKit JS) or Google Maps when set up, otherwise Leaflet/OpenStreetMap. The server signs the MapKit tokens at `/api/mapkit-token`.
 - `public/app.js`: the single-page app (login, avatar, rooms, GPS tracking, game screen).
 - `public/avatar.js`: the avatar options and SVG renderer, shared by the client and the server.

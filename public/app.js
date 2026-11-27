@@ -259,8 +259,10 @@
     if (!area) return;
     owners = new Array(area.cols * area.rows).fill(null);
     // Highlighted play area: dim the outside world, glow the inside.
-    const world = [[-85, -179.9], [-85, 0], [-85, 179.9], [85, 179.9], [85, 0], [85, -179.9]];
-    areaShapes.push(map.addPolygon([world, area.polygon], { stroke: false, fillColor: '#000', fillOpacity: 0.35 }));
+    const [[bs, bw], [bn, be]] = Maps.boundsOf(area.polygon);
+    const P = 0.5; // degrees of dimmed frame around the play area
+    const frame = [[bs - P, bw - P], [bn + P, bw - P], [bn + P, be + P], [bs - P, be + P]];
+    areaShapes.push(map.addPolygon([frame, area.polygon], { stroke: false, fillColor: '#000', fillOpacity: 0.35 }));
     areaShapes.push(map.addPolygon([area.polygon], { color: '#ffcc33', weight: 3, fillColor: '#ffcc33', fillOpacity: 0.12 }));
   }
 
