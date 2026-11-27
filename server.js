@@ -50,6 +50,9 @@ app.use('/vendor/leaflet', express.static(path.join(__dirname, 'node_modules/lea
 
 const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
 
+// Google Maps browser key (restrict it to your site's domain in Google Cloud Console).
+app.get('/api/config', (req, res) => res.json({ googleMapsKey: process.env.GOOGLE_MAPS_API_KEY || '' }));
+
 app.post('/api/signup', (req, res) => {
   const { username, password, avatar } = req.body || {};
   if (typeof username !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(username))
@@ -392,7 +395,7 @@ io.on('connection', (socket) => {
     const code = makeCode();
     const r = {
       code, host: user().username, phase: 'lobby', players: new Map(), area: null, owners: [], counts: {},
-      settings: { duration: 15, allowSim: true }, endsAt: 0, timer: null, results: null, emptySince: null,
+      settings: { duration: 15, allowSim: false }, endsAt: 0, timer: null, results: null, emptySince: null,
     };
     rooms.set(code, r);
     joinRoom(r);

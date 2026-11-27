@@ -1,20 +1,35 @@
 # 🚩 Land Grab
 
-A real-world territory game for you and your friends. The host highlights an area on the map, everyone grabs a starting plot, then you **walk around with your phone** to capture land and steal it from each other.
+A real-life running game for you and your friends. The host draws the play area on **Google Maps**, everyone grabs a starting plot, then you **run around in real life**. Your phone's GPS moves you on the map, so you can capture land and steal it from each other.
 
 ## How to play
 
 1. **Sign up / log in** and customize your avatar (skin, hair, eyes, mouth, hat, team color).
 2. **Host a game** to get a 5-letter **room code**, and share it with friends so they can **join**.
-3. The **host highlights the play area** by tapping corners on the map (a park, your block, a campus). It gets split into land squares (10–100 m).
+3. The **host makes the map on Google Maps** by searching for a place and tapping corners around it (a park, your block, a campus). Corners can be dragged to adjust. The area gets split into land squares (10–100 m).
 4. Everyone **taps the map to pick a starting plot**.
-5. The host starts the game, and then you **walk**:
-   - Walking outside your land leaves a dashed **trail**.
-   - Walk back into your land to **close the loop**. The trail and everything inside it becomes yours, including your friends' land.
+5. The host starts the game, and everyone **runs in real life**:
+   - Running outside your land leaves a **trail**.
+   - Run back into your land to **close the loop**. The trail and everything inside it becomes yours, including your friends' land.
    - Step on someone else's trail to **cut it** ✂️ so they lose that loop.
 6. Whoever has the most land when the timer runs out wins.
 
-**Test mode:** the host can allow "test mode" so you can move with on-screen arrows or the keyboard (arrow keys/WASD) instead of walking. This is handy for trying the game at home.
+**Test mode** is off by default. The host can turn it on so players move with on-screen arrows or the keyboard (arrow keys/WASD) instead of running. This is only for trying the game at home.
+
+## Google Maps setup
+
+The map uses Google Maps when a key is set. Without one, it falls back to free OpenStreetMap so the game still works.
+
+1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a project. Google asks for a billing card, and there is a monthly free allowance.
+2. Enable the **Maps JavaScript API**. Also enable the **Geocoding API** if you want place search.
+3. Create an **API key**. Under *Application restrictions*, choose *Websites* and add your site's address so nobody else can use it.
+4. Start the server with the key:
+
+```bash
+GOOGLE_MAPS_API_KEY=your-key-here npm start
+```
+
+On a hosting site, add `GOOGLE_MAPS_API_KEY` as an environment variable.
 
 ## Run it locally
 
@@ -30,10 +45,11 @@ Browsers only share GPS location over **HTTPS**, so for real outdoor games you n
 
 - Build command: `npm install`
 - Start command: `npm start`
-- Optional env vars: `PORT`, and `DATA_DIR` (where accounts are saved; defaults to `./data`)
+- Env vars: `GOOGLE_MAPS_API_KEY` (recommended), `PORT`, and `DATA_DIR` (where accounts are saved; defaults to `./data`)
 
 ## Tech
 
 - `server.js`: Express + Socket.IO. It handles accounts (scrypt-hashed passwords), rooms, the land grid and the capture rules. The server is authoritative.
-- `public/`: a single-page app using Leaflet maps (OpenStreetMap streets + Esri satellite).
+- `public/maps.js`: the map layer. It uses Google Maps (roadmap + satellite) when a key is set, otherwise Leaflet/OpenStreetMap.
+- `public/app.js`: the single-page app (login, avatar, rooms, GPS tracking, game screen).
 - `public/avatar.js`: the avatar options and SVG renderer, shared by the client and the server.

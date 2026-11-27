@@ -123,8 +123,9 @@
   };
 
   // ------------------------------------------------------------ socket / rooms
-  function connect() {
-    if (socket && socket.connected) return Promise.resolve();
+  async function connect() {
+    await Maps.ready;
+    if (socket && socket.connected) return;
     return new Promise((resolve, reject) => {
       socket = io({ auth: { token } });
       socket.once('connect', resolve);
@@ -172,41 +173,27 @@
   }
 
   // ------------------------------------------------------------ map
-  let map, streetLayer, satLayer, usingSat = false, renderer;
-  let areaLayer, cellLayer, trailLayer, markerLayer, draftLayer;
-  const cellRects = new Map();       // idx -> rectangle
-  const trailGroups = new Map();     // username -> layerGroup
-  const markers = new Map();         // username -> marker
+  let map = null;                    // Maps adapter (Google or Leaflet)
+  let areaShapes = [];
+  const cellRects = new Map();       // idx -> { handle, color }
+  const trailGroups = new Map();     // username -> [handles]
+  const markers = new Map();         // username -> { handle, key }
   let owners = [];                   // idx -> username|null
   let areaKey = null;
   let area = null;
   const playerMap = new Map();       // username -> player
   let draftPts = [];
-  let fittedOnce = false;
 
   function initMap() {
     if (map) return;
-    map = L.map('map', { zoomControl: false, attributionControl: true, preferCanvas: true }).setView([20, 0], 2);
-    renderer = L.canvas({ padding: 0.5 });
-    streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
-    satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      maxZoom: 19, attribution: 'Imagery &copy; Esri',
-    });
-    areaLayer = L.layerGroup().addTo(map);
-    cellLayer = L.layerGroup().addTo(map);
-    trailLayer = L.layerGroup().addTo(map);
-    draftLayer = L.layerGroup().addTo(map);
-    markerLayer = L.layerGroup().addTo(map);
-    map.on('click', onMapClick);
+    map = Maps.create($('#map'));
+    map.onClick(onMapClick);
   }
 
   $('#layer-btn').onclick = () => {
-    usingSat = !usingSat;
-    if (usingSat) { map.removeLayer(streetLayer); satLayer.addTo(map); }
-    else { map.removeLayer(satLayer); streetLayer.addTo(map); }
-    $('#layer-btn').textContent = usingSat ? '🗺️' : '🛰️';
+    if (!map) return;
+    const sat = map.toggleSatellite();
+    $('#layer-btn').textContent = sat ? '🗺️' : '🛰️';
   };
 
   $('#locate-btn').onclick = () => {
@@ -238,81 +225,72 @@
 
   function paintCell(idx) {
     const o = owners[idx];
-    let rect = cellRects.get(idx);
+    const rect = cellRects.get(idx);
     if (!o) {
-      if (rect) { cellLayer.removeLayer(rect); cellRects.delete(idx); }
+      if (rect) { rect.handle.remove(); cellRects.delete(idx); }
       return;
     }
     const color = colorOf(o);
     if (!rect) {
-      rect = L.rectangle(cellBounds(idx), { renderer, interactive: false, weight: 0.6, color, opacity: 0.6, fillColor: color, fillOpacity: 0.55 });
-      cellLayer.addLayer(rect);
-      cellRects.set(idx, rect);
-    } else {
-      rect.setStyle({ color, fillColor: color });
+      cellRects.set(idx, { color, handle: map.addRect(cellBounds(idx), { weight: 0.6, color, opacity: 0.6, fillColor: color, fillOpacity: 0.55 }) });
+    } else if (rect.color !== color) {
+      rect.color = color;
+      rect.handle.setStyle({ color, fillColor: color });
     }
   }
 
   function drawTrail(username, trail) {
-    let g = trailGroups.get(username);
-    if (!g) { g = L.layerGroup().addTo(trailLayer); trailGroups.set(username, g); }
-    g.clearLayers();
+    for (const h of trailGroups.get(username) || []) h.remove();
+    const handles = [];
+    trailGroups.set(username, handles);
     if (!area || !trail || !trail.length) return;
     const color = colorOf(username);
     for (const idx of trail) {
-      g.addLayer(L.rectangle(cellBounds(idx), { renderer, interactive: false, weight: 1.5, color, dashArray: '4 3', fillColor: color, fillOpacity: 0.22 }));
+      handles.push(map.addRect(cellBounds(idx), { weight: 1.5, color, dashArray: '4 3', fillColor: color, fillOpacity: 0.22 }));
     }
   }
 
   function rebuildArea() {
-    areaLayer.clearLayers(); cellLayer.clearLayers(); trailLayer.clearLayers();
-    cellRects.clear(); trailGroups.clear();
+    for (const h of areaShapes) h.remove();
+    for (const r of cellRects.values()) r.handle.remove();
+    for (const hs of trailGroups.values()) for (const h of hs) h.remove();
+    areaShapes = []; cellRects.clear(); trailGroups.clear();
     owners = [];
     if (!area) return;
     owners = new Array(area.cols * area.rows).fill(null);
     // Highlighted play area: dim the outside world, glow the inside.
-    const world = [[-90, -360], [-90, 360], [90, 360], [90, -360]];
-    areaLayer.addLayer(L.polygon([world, area.polygon], { renderer, interactive: false, stroke: false, fillColor: '#000', fillOpacity: 0.35 }));
-    areaLayer.addLayer(L.polygon(area.polygon, { renderer, interactive: false, color: '#ffcc33', weight: 3, fillColor: '#ffcc33', fillOpacity: 0.12 }));
+    const world = [[-85, -179.9], [-85, 0], [-85, 179.9], [85, 179.9], [85, 0], [85, -179.9]];
+    areaShapes.push(map.addPolygon([world, area.polygon], { stroke: false, fillColor: '#000', fillOpacity: 0.35 }));
+    areaShapes.push(map.addPolygon([area.polygon], { color: '#ffcc33', weight: 3, fillColor: '#ffcc33', fillOpacity: 0.12 }));
   }
 
-  function avatarIcon(p, isMe) {
-    return L.divIcon({
-      className: '', iconSize: [44, 44], iconAnchor: [22, 22],
-      html: `<div class="pmarker ${isMe ? 'me' : ''}" style="--c:${p.color}"><div class="ring">${Avatar.svg(p.avatar, 40)}</div><div class="tag">${esc(p.username)}</div></div>`,
-    });
+  function avatarHtml(p, isMe) {
+    return `<div class="pmarker ${isMe ? 'me' : ''}" style="--c:${p.color}"><div class="ring">${Avatar.svg(p.avatar, 40)}</div><div class="tag">${esc(p.username)}</div></div>`;
   }
 
   function updateMarker(p) {
     const isMe = me && p.username === me.username;
     const pos = isMe ? myPos() : p.pos;
-    let m = markers.get(p.username);
-    if (!pos) { if (m) { markerLayer.removeLayer(m); markers.delete(p.username); } return; }
-    const iconKey = p.color + JSON.stringify(p.avatar);
+    if (!map) return;
+    const m = markers.get(p.username);
+    if (!pos) { if (m) { m.handle.remove(); markers.delete(p.username); } return; }
+    const key = p.color + JSON.stringify(p.avatar);
     if (!m) {
-      m = L.marker(pos, { icon: avatarIcon(p, isMe), interactive: false, zIndexOffset: isMe ? 1000 : 0 });
-      m._iconKey = iconKey;
-      markerLayer.addLayer(m);
-      markers.set(p.username, m);
+      markers.set(p.username, { key, handle: map.addMarker(pos, avatarHtml(p, isMe), isMe ? 1000 : 0) });
     } else {
-      m.setLatLng(pos);
-      if (m._iconKey !== iconKey) { m.setIcon(avatarIcon(p, isMe)); m._iconKey = iconKey; }
+      m.handle.setPos(pos);
+      if (m.key !== key) { m.handle.setHtml(avatarHtml(p, isMe)); m.key = key; }
     }
   }
 
   // ------------------------------------------------------------ host area drawing
   function drawDraft() {
-    draftLayer.clearLayers();
-    if (!draftPts.length) return;
-    if (draftPts.length >= 2) {
-      draftLayer.addLayer(L.polygon(draftPts, { color: '#ffcc33', weight: 3, dashArray: '8 6', fillColor: '#ffcc33', fillOpacity: 0.15, interactive: false }));
-    }
-    draftPts.forEach((pt, i) => {
-      const m = L.marker(pt, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="vertex"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) });
-      m.on('drag', (e) => { draftPts[i] = [e.latlng.lat, e.latlng.lng]; const poly = draftLayer.getLayers()[0]; if (poly && poly.setLatLngs) poly.setLatLngs(draftPts); });
-      m.on('dragend', drawDraft);
-      draftLayer.addLayer(m);
-    });
+    if (!map) return;
+    map.setDraft(draftPts, (pts) => { draftPts = pts; updateDraftInfo(); });
+    updateDraftInfo();
+  }
+
+  function updateDraftInfo() {
     const info = $('#draft-info');
     if (info) info.textContent = draftPts.length < 3 ? `${draftPts.length} corner${draftPts.length === 1 ? '' : 's'} — tap at least 3` : `${draftPts.length} corners · ~${areaSize(draftPts)}`;
   }
@@ -326,14 +304,14 @@
     return a > 1e6 ? (a / 1e6).toFixed(2) + ' km²' : Math.round(a).toLocaleString() + ' m²';
   }
 
-  async function onMapClick(e) {
+  async function onMapClick(lat, lng) {
     if (!room) return;
     const isHost = room.host === me.username;
     if (room.phase === 'lobby' && isHost) {
-      draftPts.push([e.latlng.lat, e.latlng.lng]);
+      draftPts.push([lat, lng]);
       drawDraft();
     } else if (room.phase === 'claiming') {
-      const r = await emit('pickStart', { lat: e.latlng.lat, lng: e.latlng.lng });
+      const r = await emit('pickStart', { lat, lng });
       if (r.error) toast(r.error);
     }
   }
@@ -389,7 +367,7 @@
     // In GPS mode, skip readings that are too inaccurate to trust.
     if (mode === 'gps' && gpsAcc > Math.max(40, area ? area.cellSize * 2 : 40)) return;
     const now = Date.now();
-    const moved = !lastSent.pos || map.distance(pos, lastSent.pos) > 1.5;
+    const moved = !lastSent.pos || Maps.distance(pos, lastSent.pos) > 1.5;
     if (!moved && now - lastSent.t < 5000) return;
     lastSent = { t: now, pos };
     socket.emit('pos', { lat: pos[0], lng: pos[1] });
@@ -402,7 +380,7 @@
     lastSent = { t: 0, pos: null };
     onMyMove();
     const p = myPos();
-    if (p) map.panTo(p);
+    if (p && map) map.panTo(p);
     renderPanel(true);
   }
 
@@ -412,10 +390,9 @@
       const mine = owners.map((o, i) => (o === me.username ? i : -1)).filter((i) => i >= 0);
       if (mine.length) return cellCenter(mine[Math.floor(mine.length / 2)]);
       if (gpsPos && cellAt(...gpsPos) >= 0) return gpsPos;
-      const c = L.latLngBounds(area.polygon).getCenter();
-      return [c.lat, c.lng];
+      return Maps.centerOf(area.polygon);
     }
-    return gpsPos || [map.getCenter().lat, map.getCenter().lng];
+    return gpsPos || map.getCenter();
   }
 
   function simMove(dir) {
@@ -425,7 +402,7 @@
     const [la, ln] = simPos;
     simPos = dir === 'n' ? [la + dLat, ln] : dir === 's' ? [la - dLat, ln] : dir === 'e' ? [la, ln + dLng] : [la, ln - dLng];
     onMyMove();
-    if (!map.getBounds().pad(-0.2).contains(simPos)) map.panTo(simPos);
+    if (!map.contains(simPos, 0.2)) map.panTo(simPos);
   }
 
   let holdTimer = null;
@@ -450,7 +427,8 @@
     store.set('lg_room', code);
     show('screen-game');
     initMap();
-    setTimeout(() => map.invalidateSize(), 50);
+    initMap();
+    setTimeout(() => { map.resize(); if (area) map.fitPoints(area.polygon); }, 50);
     startGps();
     clearInterval(timerInt);
     timerInt = setInterval(tickTimer, 500);
@@ -458,10 +436,15 @@
 
   function exitGame() {
     store.del('lg_room');
-    room = null; area = null; areaKey = null; panelKey = ''; fittedOnce = false;
+    room = null; area = null; areaKey = null; panelKey = '';
     draftPts = [];
     playerMap.clear();
-    if (map) { rebuildArea(); markerLayer.clearLayers(); markers.clear(); draftLayer.clearLayers(); }
+    if (map) {
+      rebuildArea();
+      for (const m of markers.values()) m.handle.remove();
+      markers.clear();
+      map.setDraft([], () => {});
+    }
     stopGps();
     mode = 'gps'; simPos = null;
     $('#dpad').classList.add('hidden');
@@ -502,7 +485,7 @@
       areaKey = key;
       area = data.area ? { ...data.area, insideArr: data.area.inside } : null;
       rebuildArea();
-      if (area) { draftPts = []; draftLayer.clearLayers(); map.fitBounds(L.latLngBounds(area.polygon).pad(0.1)); fittedOnce = true; }
+      if (area) { draftPts = []; map.setDraft([], () => {}); map.fitPoints(area.polygon); }
     }
 
     // Sync owned cells.
@@ -510,14 +493,14 @@
       const next = new Array(owners.length).fill(null);
       for (const [i, o] of Object.entries(data.owners)) next[i] = o;
       for (let i = 0; i < next.length; i++) {
-        if (next[i] !== owners[i] || (next[i] && cellRects.get(i) && cellRects.get(i).options.fillColor !== colorOf(next[i]))) { owners[i] = next[i]; paintCell(i); }
+        if (next[i] !== owners[i] || (next[i] && cellRects.get(i) && cellRects.get(i).color !== colorOf(next[i]))) { owners[i] = next[i]; paintCell(i); }
       }
     }
 
     // Trails + markers.
-    for (const [u, g] of trailGroups) if (!playerMap.has(u)) { g.clearLayers(); trailGroups.delete(u); }
+    for (const [u, hs] of trailGroups) if (!playerMap.has(u)) { hs.forEach((h) => h.remove()); trailGroups.delete(u); }
     for (const p of data.players) drawTrail(p.username, p.trail);
-    for (const [u, m] of markers) if (!playerMap.has(u)) { markerLayer.removeLayer(m); markers.delete(u); }
+    for (const [u, m] of markers) if (!playerMap.has(u)) { m.handle.remove(); markers.delete(u); }
     for (const p of data.players) updateMarker(p);
 
     if (data.remaining != null) endsAt = Date.now() + data.remaining; else endsAt = 0;
@@ -584,7 +567,7 @@
             <label>Land size<select id="cell-size">${opt([10, 15, 20, 30, 50, 100], 20, (v) => v + ' m squares')}</select></label>
             ${durationSel}
           </div>
-          <label class="toggle"><input type="checkbox" id="allow-sim" ${s.allowSim ? 'checked' : ''}> Allow test mode (move with arrows instead of walking)</label>
+          <label class="toggle"><input type="checkbox" id="allow-sim" ${s.allowSim ? 'checked' : ''}> Allow test mode (move with arrows instead of running — for trying it at home)</label>
           <p class="muted" id="draft-info" style="font-size:13px;margin:0 0 8px">Tap the map to add corners</p>
           <div class="row">
             <button class="btn" id="draft-undo">↶ Undo</button>
@@ -609,9 +592,9 @@
       }
     } else if (room.phase === 'playing') {
       html = `<p class="phase-title">🏃 Go grab land!</p>
-        <p class="phase-sub">Walk out of your land to draw a trail, then walk back in to capture everything inside the loop.</p>
+        <p class="phase-sub">Run out of your land to draw a trail, then run back in to capture everything inside the loop.</p>
         ${s.allowSim ? `<div class="row" style="margin-bottom:6px">
-            <button class="btn ${mode === 'gps' ? 'primary' : ''}" id="mode-gps">📡 Walk (GPS)</button>
+            <button class="btn ${mode === 'gps' ? 'primary' : ''}" id="mode-gps">🏃 Run (GPS)</button>
             <button class="btn ${mode === 'sim' ? 'primary' : ''}" id="mode-sim">🎮 Test mode</button></div>` : ''}
         <div class="gps-status" id="gps-status"></div>
         ${isHost ? '<button class="btn danger small" id="end-game">End game now</button>' : ''}`;
@@ -649,12 +632,7 @@
       e.preventDefault();
       const q = $('#search-q').value.trim();
       if (!q) return;
-      try {
-        const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q));
-        const [hit] = await res.json();
-        if (!hit) return toast('Place not found');
-        map.setView([+hit.lat, +hit.lon], 17);
-      } catch { toast('Search failed'); }
+      if (!(await map.search(q))) toast('Place not found');
     };
     on('back-lobby', () => phase('lobby'));
     on('start-game', () => phase('playing'));
