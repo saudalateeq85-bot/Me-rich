@@ -47,6 +47,7 @@ const app = express();
 app.use(express.json({ limit: '20kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/vendor/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
+app.use('/vendor/maplibre', express.static(path.join(__dirname, 'node_modules/maplibre-gl/dist')));
 
 const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
 
@@ -216,6 +217,7 @@ function publicRoom(room) {
                  mLng: a.mLng, cols: a.cols, rows: a.rows, count: a.count, inside: a.insideStr },
     owners,
     results: room.results || null,
+    video: room.video ? { url: `/api/room/${room.code}/video`, v: room.video.v } : null,
     players: [...room.players.values()].map((p) => ({
       username: p.username, avatar: p.avatar, color: p.color, connected: p.sockets.size > 0,
       score: room.counts[p.username] || 0, trail: p.trail, pos: p.pos,
@@ -374,6 +376,68 @@ function resetBoard(room) {
   for (const p of room.players.values()) { resetTrail(p); p.lastCell = -1; }
 }
 
+// ---------------------------------------------------------------- area videos
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const VIDEO_DIR = path.join(DATA_DIR, 'videos');
+// Rooms only live in memory, so videos from before a restart are orphaned.
+fs.rmSync(VIDEO_DIR, { recursive: true, force: true });
+const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
+
+function removeVideo(room) {
+  if (room.video) fs.unlink(room.video.file, () => {});
+  room.video = null;
+}
+
+function deleteRoom(room) {
+  clearTimeout(room.timer);
+  removeVideo(room);
+  rooms.delete(room.code);
+}
+
+// Host uploads the video they filmed while recording the area.
+app.post('/api/room/:code/video', (req, res) => {
+  const u = userOf(bearer(req));
+  const room = rooms.get(String(req.params.code).toUpperCase());
+  if (!u || !room || room.host !== u.username) return res.status(403).json({ error: 'Only the host can upload' });
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim();
+  if (!VIDEO_TYPES[type]) return res.status(415).json({ error: 'Unsupported video type' });
+  if (Number(req.headers['content-length']) > MAX_VIDEO_BYTES) return res.status(413).json({ error: 'Video is too big (max 200 MB)' });
+
+  fs.mkdirSync(VIDEO_DIR, { recursive: true });
+  const file = path.join(VIDEO_DIR, `${room.code}-${Date.now()}.${VIDEO_TYPES[type]}`);
+  const out = fs.createWriteStream(file);
+  let size = 0, failed = false;
+  const fail = (code, msg) => {
+    if (failed) return;
+    failed = true;
+    req.unpipe(out);
+    out.destroy();
+    fs.unlink(file, () => {});
+    if (!res.headersSent) res.status(code).json({ error: msg });
+  };
+  req.on('data', (chunk) => { size += chunk.length; if (size > MAX_VIDEO_BYTES) fail(413, 'Video is too big (max 200 MB)'); });
+  req.on('aborted', () => fail(400, 'Upload cancelled'));
+  out.on('error', () => fail(500, 'Could not save video'));
+  out.on('finish', () => {
+    if (failed) return;
+    if (!rooms.has(room.code)) { fs.unlink(file, () => {}); return res.status(410).json({ error: 'Room closed' }); }
+    removeVideo(room);
+    room.video = { file, type, v: Date.now() };
+    broadcastRoom(room);
+    res.json({ ok: true });
+  });
+  req.pipe(out);
+});
+
+// Players in the room can watch it (token in the query because <video> can't send headers).
+app.get('/api/room/:code/video', (req, res) => {
+  const u = userOf(String(req.query.t || ''));
+  const room = rooms.get(String(req.params.code).toUpperCase());
+  if (!u || !room || !room.video || !room.players.has(u.username)) return res.status(404).end();
+  res.type(room.video.type);
+  res.sendFile(room.video.file);
+});
+
 // ---------------------------------------------------------------- sockets
 const server = http.createServer(app);
 const io = new Server(server);
@@ -430,7 +494,7 @@ io.on('connection', (socket) => {
     const code = makeCode();
     const r = {
       code, host: user().username, phase: 'lobby', players: new Map(), area: null, owners: [], counts: {},
-      settings: { duration: 15, allowSim: false }, endsAt: 0, timer: null, results: null, emptySince: null,
+      settings: { duration: 15, allowSim: false }, endsAt: 0, timer: null, results: null, emptySince: null, video: null,
     };
     rooms.set(code, r);
     joinRoom(r);
@@ -461,7 +525,7 @@ io.on('connection', (socket) => {
         if (next) r.host = next.username;
       }
     }
-    if (r.players.size === 0) { clearTimeout(r.timer); rooms.delete(r.code); }
+    if (r.players.size === 0) deleteRoom(r);
     else broadcastRoom(r);
     ok(cb);
   });
@@ -551,7 +615,7 @@ io.on('connection', (socket) => {
 // Remove rooms nobody has been connected to for 30 minutes.
 setInterval(() => {
   for (const r of rooms.values()) {
-    if (r.emptySince && Date.now() - r.emptySince > 30 * 60000) { clearTimeout(r.timer); rooms.delete(r.code); }
+    if (r.emptySince && Date.now() - r.emptySince > 30 * 60000) deleteRoom(r);
   }
 }, 60000);
 

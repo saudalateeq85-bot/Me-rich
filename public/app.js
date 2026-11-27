@@ -23,7 +23,9 @@
     const el = document.createElement('div');
     el.className = 'toast';
     el.textContent = text;
-    $('#toasts').appendChild(el);
+    const box = $('#toasts');
+    box.appendChild(el);
+    while (box.children.length > 3) box.firstChild.remove();
     setTimeout(() => el.remove(), ms);
   }
 
@@ -438,6 +440,9 @@
 
   function exitGame() {
     store.del('lg_room');
+    if (rec) stopRecording(false);
+    recordedVideo = null;
+    keepAwake(false);
     room = null; area = null; areaKey = null; panelKey = '';
     draftPts = [];
     playerMap.clear();
@@ -508,6 +513,7 @@
     if (data.remaining != null) endsAt = Date.now() + data.remaining; else endsAt = 0;
     tickTimer();
 
+    keepAwake(data.phase === 'playing' || !!rec);
     if (prevPhase !== data.phase) {
       if (data.phase === 'playing') toast('🏁 The game has started — go grab land!');
       if (data.phase === 'claiming' && prevPhase) toast('📍 Tap the map to pick your starting land');
@@ -551,7 +557,7 @@
 
   function renderPanel(force) {
     const isHost = room.host === me.username;
-    const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode].join('|');
+    const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode, room.video && room.video.v, !!recordedVideo].join('|');
     if (key === panelKey && !force) { updateGpsStatus(); return; }
     panelKey = key;
     const s = room.settings;
@@ -562,8 +568,9 @@
     if (room.phase === 'lobby') {
       if (isHost) {
         html = `
-          <p class="phase-title">👑 Highlight the play area</p>
-          <p class="phase-sub">Tap the map to drop corners around where you’ll play — a park, your block, a campus. Drag corners to adjust.</p>
+          <p class="phase-title">👑 Make the play area</p>
+          <p class="phase-sub">Go to the place you want to play, press <b>Record</b> and run around its edge. Your phone films it and maps the path. Or just tap corners on the map.</p>
+          <button class="btn danger big" id="rec-start" style="margin-bottom:12px">🔴 Record the area</button>
           <form id="search-form" class="join-row" style="margin-bottom:10px"><input id="search-q" placeholder="Search a place…" style="letter-spacing:0;text-align:left;font-weight:500;text-transform:none"><button class="btn" type="submit">🔍</button></form>
           <div class="setting">
             <label>Land size<select id="cell-size">${opt([10, 15, 20, 30, 50, 100], 20, (v) => v + ' m squares')}</select></label>
@@ -575,7 +582,8 @@
             <button class="btn" id="draft-undo">↶ Undo</button>
             <button class="btn" id="draft-clear">Clear</button>
           </div>
-          <button class="btn primary big" id="draft-done" style="margin-top:10px">✨ Highlight this area</button>
+          <button class="btn primary big" id="draft-done" style="margin-top:10px">🧊 Preview in 3D &amp; confirm</button>
+          ${recordedVideo ? '<p class="muted" style="font-size:13px;margin:6px 0 0">📹 Your recording will be shared with the room.</p>' : ''}
           <p class="error" id="panel-error"></p>`;
       } else {
         html = `<p class="phase-title">⏳ Waiting for ${host}</p>
@@ -606,6 +614,11 @@
         ${isHost ? `<div class="row"><button class="btn primary" id="again">Play again</button><button class="btn" id="new-area">New area</button></div>`
                  : `<p class="muted">Waiting for ${host} to start another round…</p>`}`;
     }
+    if (room.phase !== 'lobby' && area) {
+      html += `<div class="row" style="margin-top:10px">
+        <button class="btn" id="view-3d">🧊 3D view</button>
+        ${room.video ? '<button class="btn" id="view-video">📹 Area video</button>' : ''}</div>`;
+    }
     $('#phase-panel').innerHTML = html;
     bindPanel();
     updateGpsStatus();
@@ -624,11 +637,13 @@
 
     on('draft-undo', () => { draftPts.pop(); drawDraft(); });
     on('draft-clear', () => { draftPts = []; drawDraft(); });
-    on('draft-done', async () => {
-      if (draftPts.length < 3) { $('#panel-error').textContent = 'Tap at least 3 corners on the map first'; return; }
-      const r = await emit('host:area', { polygon: draftPts, cellSize: Number($('#cell-size').value) });
-      if (r.error) $('#panel-error').textContent = r.error;
+    on('draft-done', () => {
+      if (draftPts.length < 3) { $('#panel-error').textContent = 'Record the area or tap at least 3 corners first'; return; }
+      previewAndConfirm();
     });
+    on('rec-start', startRecording);
+    on('view-3d', open3dView);
+    on('view-video', openVideo);
     const sf = $('#search-form');
     if (sf) sf.onsubmit = async (e) => {
       e.preventDefault();
@@ -663,6 +678,219 @@
     </div>`;
     el.classList.remove('hidden');
     $('#close-results').onclick = () => el.classList.add('hidden');
+  }
+
+  // ------------------------------------------------------------ host recording (camera + GPS)
+  let rec = null;              // active recording
+  let recordedVideo = null;    // Blob from the last recording, uploaded on confirm
+  let wakeLock = null;
+
+  async function keepAwake(on) {
+    try {
+      if (on && !wakeLock && navigator.wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } else if (!on && wakeLock) {
+        await wakeLock.release();
+        wakeLock = null;
+      }
+    } catch { /* not supported */ }
+  }
+
+  async function startRecording() {
+    if (rec) return;
+    if (!navigator.geolocation) return toast('This device has no GPS');
+    rec = { pts: [], chunks: [], startedAt: Date.now(), dist: 0, acc: null, shape: null };
+    $('#rec').classList.remove('hidden');
+    $('#sheet').classList.add('hidden');
+    const vid = $('#rec-video');
+    vid.classList.remove('hidden');
+    try {
+      rec.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+      });
+      vid.srcObject = rec.stream;
+      const type = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+        .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+      rec.recorder = new MediaRecorder(rec.stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 1500000 });
+      const chunks = rec.chunks; // keep a reference: the last piece arrives after Stop
+      rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.recorder.start(1000);
+    } catch (err) {
+      console.warn('camera', err);
+      vid.classList.add('hidden');
+      toast('Camera not available — recording your GPS path only');
+    }
+    rec.watch = navigator.geolocation.watchPosition(
+      (p) => addRecPoint([p.coords.latitude, p.coords.longitude], p.coords.accuracy),
+      (err) => {
+        // Timeouts are normal while GPS warms up; only complain once if it's actually blocked.
+        if (err.code === 1 && rec && !rec.warned) { rec.warned = true; toast('Location is blocked — allow location access to record the area', 6000); }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
+    );
+    if (gpsPos) addRecPoint(gpsPos, gpsAcc || 10);
+    rec.timer = setInterval(updateRecUi, 500);
+    keepAwake(true);
+    updateRecUi();
+  }
+
+  function addRecPoint(pt, acc) {
+    if (!rec) return;
+    rec.acc = acc;
+    if (acc > 35) return; // too fuzzy to trust
+    const last = rec.pts[rec.pts.length - 1];
+    if (last) {
+      const d = Maps.distance(last, pt);
+      if (d < 3) return;
+      rec.dist += d;
+    }
+    rec.pts.push(pt);
+    if (rec.shape) rec.shape.remove();
+    rec.shape = rec.pts.length >= 3 ? map.addPolygon([rec.pts], { color: '#ff5d6c', weight: 4, fillColor: '#ff5d6c', fillOpacity: 0.15 }) : null;
+    if (!map.contains(pt, 0.15)) map.setView(pt, Math.max(map.getZoom(), 17));
+    updateRecUi();
+  }
+
+  function updateRecUi() {
+    if (!rec) return;
+    const s = Math.floor((Date.now() - rec.startedAt) / 1000);
+    $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    $('#rec-dist').textContent = rec.dist > 1000 ? (rec.dist / 1000).toFixed(2) + ' km' : Math.round(rec.dist) + ' m';
+    $('#rec-gps').textContent = rec.acc == null ? 'finding GPS…' : `GPS ±${Math.round(rec.acc)} m`;
+    let tip = 'Run around the edge of your play area.';
+    if (rec.pts.length > 2 && rec.dist > 60) {
+      const back = Maps.distance(rec.pts[rec.pts.length - 1], rec.pts[0]);
+      tip = back < 20 ? '✅ You’re back at the start — tap Stop!' : `Keep going… ${Math.round(back)} m back to where you started.`;
+    } else if (rec.acc != null && rec.acc > 35) {
+      tip = 'Waiting for a stronger GPS signal — step into the open.';
+    }
+    $('#rec-tip').textContent = tip;
+  }
+
+  async function stopRecording(keep) {
+    if (!rec) return;
+    const r = rec;
+    rec = null;
+    clearInterval(r.timer);
+    navigator.geolocation.clearWatch(r.watch);
+    if (r.shape) r.shape.remove();
+    let blob = null;
+    if (r.recorder && r.recorder.state !== 'inactive') {
+      await new Promise((resolve) => { r.recorder.onstop = resolve; r.recorder.stop(); });
+      if (r.chunks.length) blob = new Blob(r.chunks, { type: r.recorder.mimeType || 'video/webm' });
+    }
+    if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
+    $('#rec-video').srcObject = null;
+    $('#rec').classList.add('hidden');
+    $('#sheet').classList.remove('hidden');
+    keepAwake(room && room.phase === 'playing');
+    if (!keep) return;
+
+    if (r.pts.length < 3 || r.dist < 30) {
+      toast('That recording was too short — run all the way around the area.');
+      return;
+    }
+    const gap = Maps.distance(r.pts[r.pts.length - 1], r.pts[0]);
+    draftPts = simplifyPath(r.pts);
+    recordedVideo = blob;
+    drawDraft();
+    renderPanel(true);
+    map.fitPoints(draftPts);
+    if (gap > 40) toast(`You finished ${Math.round(gap)} m from the start, so the ends were joined with a straight line.`, 5000);
+    previewAndConfirm();
+  }
+
+  // Douglas–Peucker: keep the shape, drop the GPS wobble.
+  function simplifyPath(pts) {
+    const lat0 = pts[0][0], mx = 111320 * Math.cos((lat0 * Math.PI) / 180), my = 111320;
+    const xy = pts.map(([la, ln]) => [ln * mx, la * my]);
+    const segDist = (p, a, b) => {
+      const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+      return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+    };
+    const run = (tol) => {
+      const keep = new Uint8Array(xy.length);
+      keep[0] = keep[xy.length - 1] = 1;
+      const stack = [[0, xy.length - 1]];
+      while (stack.length) {
+        const [i, j] = stack.pop();
+        let best = -1, bd = tol;
+        for (let k = i + 1; k < j; k++) { const d = segDist(xy[k], xy[i], xy[j]); if (d > bd) { bd = d; best = k; } }
+        if (best > 0) { keep[best] = 1; stack.push([i, best], [best, j]); }
+      }
+      return pts.filter((_, i) => keep[i]);
+    };
+    let tol = 3, out = run(tol);
+    while (out.length > 150) { tol *= 1.5; out = run(tol); }
+    if (out.length > 3 && Maps.distance(out[0], out[out.length - 1]) < 5) out.pop();
+    return out;
+  }
+
+  $('#rec-stop').onclick = () => stopRecording(true);
+  $('#rec-cancel').onclick = () => { if (confirm('Throw away this recording?')) stopRecording(false); };
+
+  async function previewAndConfirm() {
+    const answer = await Preview3D.open({
+      polygon: draftPts, confirm: true, title: 'Is this your play area?',
+      subtitle: recordedVideo ? 'Made from your recording. Spin it around to check it.' : 'Spin it around to check it.',
+    });
+    if (answer !== 'confirm') {
+      toast('Fix the corners on the map, or record again.');
+      return;
+    }
+    const cellSize = Number(($('#cell-size') || {}).value || 20);
+    const r = await emit('host:area', { polygon: draftPts, cellSize });
+    if (r.error) {
+      const el = $('#panel-error');
+      if (el) el.textContent = r.error;
+      toast(r.error);
+      return;
+    }
+    if (recordedVideo) {
+      const blob = recordedVideo;
+      recordedVideo = null;
+      uploadVideo(blob);
+    }
+  }
+
+  async function uploadVideo(blob) {
+    toast(`📹 Uploading your recording (${(blob.size / 1e6).toFixed(1)} MB)…`);
+    try {
+      const res = await fetch(`/api/room/${room.code}/video`, {
+        method: 'POST', body: blob,
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': (blob.type || 'video/webm').split(';')[0] },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Upload failed');
+      toast('📹 Recording shared with the room');
+    } catch (err) {
+      toast('Couldn’t upload the video: ' + err.message);
+    }
+  }
+
+  function open3dView() {
+    if (!area) return;
+    const cells = [];
+    owners.forEach((o, i) => {
+      if (!o) return;
+      const [[s, w], [n, e]] = cellBounds(i);
+      cells.push({ s, w, n, e, color: colorOf(o) });
+    });
+    Preview3D.open({ polygon: area.polygon, cells, title: '🧊 3D view', subtitle: 'Drag to look around. Land is shown in each player’s color.' });
+  }
+
+  function openVideo() {
+    if (!room || !room.video) return;
+    const el = $('#video-overlay');
+    el.innerHTML = `<div class="card video-card">
+      <p class="phase-title">📹 The play area</p>
+      <p class="phase-sub">Recorded by ${esc(room.host)} while mapping the area.</p>
+      <video controls playsinline src="${room.video.url}?t=${encodeURIComponent(token)}&v=${room.video.v}"></video>
+      <button class="btn primary big" id="video-close" style="margin-top:12px">Close</button></div>`;
+    el.classList.remove('hidden');
+    $('#video-close').onclick = () => { el.innerHTML = ''; el.classList.add('hidden'); };
   }
 
   // ------------------------------------------------------------ boot

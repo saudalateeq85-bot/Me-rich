@@ -6,7 +6,11 @@ A real-life running game for you and your friends. The host draws the play area 
 
 1. **Sign up / log in** and customize your avatar (skin, hair, eyes, mouth, hat, team color).
 2. **Host a game** to get a 5-letter **room code**, and share it with friends so they can **join**.
-3. The **host makes the map on Apple Maps or Google Maps** by searching for a place and tapping corners around it (a park, your block, a campus). Corners can be dragged to adjust. The area gets split into land squares (10–100 m).
+3. The **host makes the map** in one of two ways:
+   - **🔴 Record:** go to the place, press Record and run around its edge. The phone films with the camera and tracks GPS at the same time, and the GPS path becomes the play area. Keep the screen on, since the game asks the phone not to sleep.
+   - **Tap corners** on the map (Apple Maps or Google Maps), with search, and drag them to adjust.
+
+   Then a **3D flyover** shows the area as glowing walls among the real 3D buildings. The host taps **Confirm** or **Redo**. The area is split into land squares (10–100 m), and the recorded video is shared so friends can watch it (📹 Area video). Anyone can open the **🧊 3D view** later to see everyone's land in 3D.
 4. Everyone **taps the map to pick a starting plot**.
 5. The host starts the game, and everyone **runs in real life**:
    - Running outside your land leaves a **trail**.
@@ -73,5 +77,7 @@ Browsers only share GPS location over **HTTPS**, so for real outdoor games you n
 
 - `server.js`: Express + Socket.IO. It handles accounts (scrypt-hashed passwords), rooms, the land grid and the capture rules. The server is authoritative.
 - `public/maps.js`: the map layer. It uses Apple Maps (MapKit JS) or Google Maps when set up, otherwise Leaflet/OpenStreetMap. The server signs the MapKit tokens at `/api/mapkit-token`.
-- `public/app.js`: the single-page app (login, avatar, rooms, GPS tracking, game screen).
+- `public/app.js`: the single-page app (login, avatar, rooms, area recording, GPS tracking, game screen).
+- `public/preview3d.js`: the 3D flyover (MapLibre GL + free OpenFreeMap 3D buildings, no key needed).
+- Recorded videos are stored in `DATA_DIR/videos` while the room exists (max 200 MB each).
 - `public/avatar.js`: the avatar options and SVG renderer, shared by the client and the server.

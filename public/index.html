@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -96,6 +97,22 @@
       <div id="players"></div>
     </div>
     <div class="overlay hidden" id="results"></div>
+    <div class="overlay hidden" id="video-overlay"></div>
+    <div class="rec hidden" id="rec">
+      <div class="rec-bar">
+        <span class="rec-dot"></span> REC <b id="rec-time">0:00</b>
+        <span class="rec-stat">🏃 <b id="rec-dist">0 m</b></span>
+        <span class="rec-stat muted" id="rec-gps"></span>
+      </div>
+      <video id="rec-video" class="rec-video" autoplay muted playsinline></video>
+      <div class="rec-bottom">
+        <p class="rec-tip" id="rec-tip"></p>
+        <div class="row">
+          <button class="btn" id="rec-cancel">Cancel</button>
+          <button class="btn danger big" id="rec-stop">⏹ Stop &amp; make map</button>
+        </div>
+      </div>
+    </div>
   </section>
 
   <div id="toasts"></div>
@@ -103,7 +120,9 @@
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <script src="avatar.js"></script>
+  <script src="/vendor/maplibre/maplibre-gl.js"></script>
   <script src="maps.js"></script>
+  <script src="preview3d.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
