@@ -1,18 +1,22 @@
 {
   "name": "land-grab",
   "version": "1.0.0",
-  "description": "Real-world territory game: walk around with friends to capture land on a map.",
+  "description": "Real-life running game: capture land on a map with your friends.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "build": "node scripts/build.js",
+    "start": "node server.js",
+    "postinstall": "node scripts/build.js"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
     "express": "^4.21.2",
     "leaflet": "^1.9.4",
     "maplibre-gl": "^4.7.1",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.1"
   }
 }

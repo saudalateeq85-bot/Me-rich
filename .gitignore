@@ -1,3 +1,5 @@
 node_modules/
 data/
+public/vendor/
+.vercel/
 .DS_Store

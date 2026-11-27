@@ -11,7 +11,7 @@
   let token = store.get('lg_token');
   let me = null;               // { username, avatar, wins, games }
   let draft = null;            // avatar being edited
-  let socket = null;
+  let config = null;            // from /api/config
   let room = null;             // latest public room state
 
   // ------------------------------------------------------------ helpers
@@ -40,7 +40,15 @@
     return data;
   }
 
-  const emit = (ev, data) => new Promise((resolve) => socket.emit(ev, data, (r) => resolve(r || {})));
+  // Game actions go to the server over HTTP; updates come back over Realtime.
+  async function act(action, data = {}) {
+    try {
+      return await api('/api/game', { action, code: room && room.code, ...data });
+    } catch (e) {
+      if (e.status === 401) logout();
+      return { error: e.message };
+    }
+  }
 
   // ------------------------------------------------------------ auth
   let authMode = 'login';
@@ -81,7 +89,7 @@
   function logout() {
     token = null; me = null;
     store.del('lg_token'); store.del('lg_room');
-    if (socket) { socket.disconnect(); socket = null; }
+    Realtime.reset();
     show('screen-auth');
   }
 
@@ -124,37 +132,20 @@
     }
   };
 
-  // ------------------------------------------------------------ socket / rooms
+  // ------------------------------------------------------------ connection / rooms
   async function connect() {
     await Maps.ready;
-    if (socket && socket.connected) return;
-    return new Promise((resolve, reject) => {
-      socket = io({ auth: { token } });
-      socket.once('connect', resolve);
-      socket.on('connect_error', (err) => {
-        if (err.message === 'unauthorized') { logout(); reject(err); }
-      });
-      socket.on('connect', async () => {
-        // Rejoin after a dropped connection
-        if (room) {
-          const r = await emit('room:join', { code: room.code });
-          if (r.error) { toast(r.error); exitGame(); }
-        }
-      });
-      socket.on('room', onRoom);
-      socket.on('cells', onCells);
-      socket.on('trail', ({ username, trail }) => { const p = playerMap.get(username); if (p) p.trail = trail; drawTrail(username, trail); });
-      socket.on('pos', ({ username, pos }) => { const p = playerMap.get(username); if (p) { p.pos = pos; updateMarker(p); } });
-      socket.on('event', (e) => toast(e.text));
-    });
+    config ||= await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+    if (config.setupError) throw new Error(config.setupError);
+    await Realtime.init(config, token);
   }
 
   $('#create-room').onclick = async () => {
-    await connect();
-    if (me.avatar) await saveDraftIfChanged();
-    const r = await emit('room:create', {});
+    try { await connect(); } catch (e) { return toast(e.message, 6000); }
+    await saveDraftIfChanged();
+    const r = await act('create');
     if (r.error) return toast(r.error);
-    enterGame(r.code);
+    startRoom(r.room);
   };
 
   $('#join-form').onsubmit = async (e) => {
@@ -162,12 +153,49 @@
     $('#join-error').textContent = '';
     const code = $('#join-code').value.trim().toUpperCase();
     if (code.length !== 5) { $('#join-error').textContent = 'Room codes have 5 characters'; return; }
-    await connect();
+    try { await connect(); } catch (err) { $('#join-error').textContent = err.message; return; }
     await saveDraftIfChanged();
-    const r = await emit('room:join', { code });
+    const r = await act('join', { code });
     if (r.error) { $('#join-error').textContent = r.error; return; }
-    enterGame(r.code);
+    startRoom(r.room);
   };
+
+  function startRoom(full) {
+    enterGame(full.code);
+    onRoom(full);
+    Realtime.subscribe(full.code, onMessage, refresh);
+  }
+
+  // Fetch the whole room (land, area grid). Used on join, reconnect, and when the board resets.
+  let refreshing = null;
+  function refresh() {
+    if (!room || refreshing) return refreshing;
+    const code = room.code;
+    refreshing = api('/api/room?code=' + encodeURIComponent(code)).then(({ room: full }) => {
+      if (room && room.code === code) onRoom(full);
+    }).catch((e) => {
+      if (e.status === 401) return logout();
+      if (e.status === 404 || e.status === 400) { toast(e.message); exitGame(); }
+    }).finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
+  const lastHeard = new Map(); // username -> time we last got a realtime message from them
+
+  function onMessage(event, payload) {
+    if (!room || !payload) return;
+    if (event === 'room') onRoom(payload);
+    else if (event === 'cells') onCells(payload);
+    else if (event === 'trail') {
+      const p = playerMap.get(payload.username);
+      if (p) p.trail = payload.trail;
+      drawTrail(payload.username, payload.trail);
+    } else if (event === 'pos' || event === 'hello') {
+      lastHeard.set(payload.username, Date.now());
+      const p = playerMap.get(payload.username);
+      if (p && event === 'pos' && Array.isArray(payload.pos)) { p.pos = payload.pos; updateMarker(p); }
+    } else if (event === 'event') toast(payload.text);
+  }
 
   async function saveDraftIfChanged() {
     if (JSON.stringify(draft) === JSON.stringify(me.avatar)) return;
@@ -315,7 +343,7 @@
       draftPts.push([lat, lng]);
       drawDraft();
     } else if (room.phase === 'claiming') {
-      const r = await emit('pickStart', { lat, lng });
+      const r = await act('pickStart', { lat, lng });
       if (r.error) toast(r.error);
     }
   }
@@ -367,14 +395,39 @@
     const p = me && playerMap.get(me.username);
     if (p) updateMarker(p);
     const pos = myPos();
-    if (!pos || !socket || !room) return;
+    if (!pos || !room) return;
     // In GPS mode, skip readings that are too inaccurate to trust.
     if (mode === 'gps' && gpsAcc > Math.max(40, area ? area.cellSize * 2 : 40)) return;
     const now = Date.now();
     const moved = !lastSent.pos || Maps.distance(pos, lastSent.pos) > 1.5;
-    if (!moved && now - lastSent.t < 5000) return;
-    lastSent = { t: now, pos };
-    socket.emit('pos', { lat: pos[0], lng: pos[1] });
+    if (moved || now - lastSent.t >= 5000) {
+      lastSent = { t: now, pos };
+      Realtime.send('pos', { username: me.username, pos }); // straight to the other players
+    }
+    // The server only needs to hear about it when you step into a new land square.
+    if (room.phase === 'playing' && area) {
+      const cell = cellAt(pos[0], pos[1]);
+      if (cell !== lastMove.cell || now - lastMove.t > 15000) {
+        lastMove = { cell, t: now };
+        sendMove(pos);
+      }
+    }
+  }
+
+  // Moves are sent one at a time; if several pile up, only the newest is sent
+  // (the server fills in the squares in between).
+  let lastMove = { cell: -2, t: 0 }, pendingMove = null, moving = false;
+  async function sendMove(pos) {
+    pendingMove = pos;
+    if (moving) return;
+    moving = true;
+    while (pendingMove) {
+      const p = pendingMove;
+      pendingMove = null;
+      const r = await act('move', { lat: p[0], lng: p[1] });
+      if (r.error && /not in this room|No room/.test(r.error)) { refresh(); break; }
+    }
+    moving = false;
   }
 
   function setMode(m) {
@@ -425,17 +478,28 @@
   });
 
   // ------------------------------------------------------------ game screen
-  let timerInt = null, endsAt = 0, panelKey = '';
+  let timerInt = null, endsAt = 0, panelKey = '', tickSent = false;
 
   function enterGame(code) {
     store.set('lg_room', code);
     show('screen-game');
     initMap();
-    initMap();
     setTimeout(() => { map.resize(); if (area) map.fitPoints(area.polygon); }, 50);
     startGps();
     clearInterval(timerInt);
     timerInt = setInterval(tickTimer, 500);
+    clearInterval(heartbeatInt);
+    heartbeatInt = setInterval(heartbeat, 20000);
+  }
+
+  // Tell the others we're still here, and keep the server's clock moving.
+  let heartbeatInt = null, beats = 0;
+  function heartbeat() {
+    if (!room) return;
+    Realtime.send('hello', { username: me.username });
+    if (++beats % 3 === 0) act('ping');
+    if (room.phase === 'playing' && beats % 6 === 0) refresh(); // catch anything missed
+    renderPlayers();
   }
 
   function exitGame() {
@@ -457,12 +521,17 @@
     $('#dpad').classList.add('hidden');
     $('#results').classList.add('hidden');
     clearInterval(timerInt);
+    clearInterval(heartbeatInt);
+    Realtime.unsubscribe();
+    lastHeard.clear();
+    lastMove = { cell: -2, t: 0 };
+    boardVersion = null;
     enterHome(me);
   }
 
   $('#leave-btn').onclick = async () => {
     if (room && room.phase === 'playing' && !confirm('Leave the game? Your land stays on the map.')) return;
-    await emit('room:leave', {});
+    await act('leave');
     exitGame();
   };
 
@@ -477,26 +546,41 @@
 
   $('#sheet-handle').onclick = () => $('#sheet').classList.toggle('collapsed');
 
+  let boardVersion = null, clockOffset = 0;
+
+  // data is either the full room (data.full: land + grid) or a light update (players, phase…).
   function onRoom(data) {
     initMap();
     const prevPhase = room && room.phase;
+    const light = data.full === false;
+    if (data.now) clockOffset = data.now - Date.now();
     room = data;
     $('#room-code').textContent = data.code;
 
+    const prevPlayers = new Map(playerMap);
     playerMap.clear();
-    for (const p of data.players) playerMap.set(p.username, p);
-
-    // Area changed? Rebuild everything.
-    const key = data.area ? data.area.cellSize + ':' + JSON.stringify(data.area.polygon) : null;
-    if (key !== areaKey) {
-      areaKey = key;
-      area = data.area ? { ...data.area, insideArr: data.area.inside } : null;
-      rebuildArea();
-      if (area) { draftPts = []; map.setDraft([], () => {}); map.fitPoints(area.polygon); }
+    for (const p of data.players) {
+      const old = prevPlayers.get(p.username);
+      if (old && old.pos && !p.pos) p.pos = old.pos;
+      playerMap.set(p.username, p);
     }
 
+    // Area changed? Rebuild everything (a light update doesn't carry the grid, so fetch it).
+    const key = data.area ? data.area.cellSize + ':' + JSON.stringify(data.area.polygon) : null;
+    if (key !== areaKey) {
+      if (light && data.area) { refresh(); }
+      else {
+        areaKey = key;
+        area = data.area ? { ...data.area } : null;
+        rebuildArea();
+        if (area) { draftPts = []; map.setDraft([], () => {}); map.fitPoints(area.polygon); }
+      }
+    }
+    if (light && boardVersion !== null && data.boardVersion !== boardVersion) refresh();
+
     // Sync owned cells.
-    if (area) {
+    if (!light) boardVersion = data.boardVersion;
+    if (area && !light) {
       const next = new Array(owners.length).fill(null);
       for (const [i, o] of Object.entries(data.owners)) next[i] = o;
       for (let i = 0; i < next.length; i++) {
@@ -526,8 +610,9 @@
     renderResults(prevPhase !== data.phase);
   }
 
-  function onCells({ changes, scores }) {
+  function onCells({ changes, scores, boardVersion: bv }) {
     if (!area) return;
+    if (bv !== undefined && bv !== boardVersion) { refresh(); return; }
     for (const [idx, o] of changes) { owners[idx] = o; paintCell(idx); }
     for (const [u, s] of Object.entries(scores)) { const p = playerMap.get(u); if (p) p.score = s; }
     renderPlayers();
@@ -537,6 +622,7 @@
     const el = $('#timer');
     if (!room || room.phase !== 'playing' || !endsAt) { el.textContent = ''; return; }
     const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+    if (s === 0 && !tickSent) { tickSent = true; act('tick'); setTimeout(() => { tickSent = false; }, 5000); }
     el.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     el.style.color = s <= 60 ? 'var(--danger)' : '';
   }
@@ -545,6 +631,10 @@
     if (!room) return;
     const total = area ? area.count : 0;
     const list = [...playerMap.values()].sort((a, b) => b.score - a.score);
+    const now = Date.now();
+    for (const p of list) {
+      p.connected = p.username === me.username || now + clockOffset - p.lastSeen < 75000 || now - (lastHeard.get(p.username) || 0) < 60000;
+    }
     $('#players').innerHTML = `<div class="players">${list.map((p) => `
       <div class="player ${p.connected ? '' : 'offline'}" style="--c:${p.color}">
         <div class="pav">${Avatar.svg(p.avatar, 34)}</div>
@@ -627,8 +717,8 @@
 
   function bindPanel() {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
-    const phase = async (p) => { const r = await emit('host:phase', { phase: p }); if (r.error) toast(r.error); };
-    const settings = () => emit('host:settings', {
+    const phase = async (p) => { const r = await act('phase', { phase: p }); if (r.error) toast(r.error); };
+    const settings = () => act('settings', {
       duration: Number(($('#duration') || {}).value || room.settings.duration),
       allowSim: !!($('#allow-sim') || {}).checked,
     });
@@ -712,7 +802,7 @@
       vid.srcObject = rec.stream;
       const type = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
         .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
-      rec.recorder = new MediaRecorder(rec.stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 1500000 });
+      rec.recorder = new MediaRecorder(rec.stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: ((config && config.video && config.video.maxMB) || 50) <= 50 ? 800000 : 1500000 });
       const chunks = rec.chunks; // keep a reference: the last piece arrives after Stop
       rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       rec.recorder.start(1000);
@@ -841,7 +931,7 @@
       return;
     }
     const cellSize = Number(($('#cell-size') || {}).value || 20);
-    const r = await emit('host:area', { polygon: draftPts, cellSize });
+    const r = await act('area', { polygon: draftPts, cellSize });
     if (r.error) {
       const el = $('#panel-error');
       if (el) el.textContent = r.error;
@@ -856,14 +946,31 @@
   }
 
   async function uploadVideo(blob) {
+    const type = (blob.type || 'video/webm').split(';')[0];
+    const maxMB = (config && config.video && config.video.maxMB) || 50;
+    if (blob.size > maxMB * 1024 * 1024) {
+      toast(`📹 The recording is too long to share (max ${maxMB} MB), but your area is saved.`, 6000);
+      return;
+    }
     toast(`📹 Uploading your recording (${(blob.size / 1e6).toFixed(1)} MB)…`);
     try {
-      const res = await fetch(`/api/room/${room.code}/video`, {
-        method: 'POST', body: blob,
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': (blob.type || 'video/webm').split(';')[0] },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Upload failed');
+      if (config && config.video && config.video.mode === 'supabase') {
+        const r = await act('videoUpload', { type, size: blob.size });
+        if (r.error) throw new Error(r.error);
+        const res = await fetch(r.uploadUrl, {
+          method: 'PUT', body: blob,
+          headers: { 'Content-Type': type, apikey: config.realtime.anonKey, 'x-upsert': 'false' },
+        });
+        if (!res.ok) throw new Error('Upload failed (' + res.status + ')');
+        const done = await act('videoDone', { url: r.publicUrl });
+        if (done.error) throw new Error(done.error);
+      } else {
+        const res = await fetch(`/api/room/${room.code}/video`, {
+          method: 'POST', body: blob, headers: { Authorization: 'Bearer ' + token, 'Content-Type': type },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Upload failed');
+      }
       toast('📹 Recording shared with the room');
     } catch (err) {
       toast('Couldn’t upload the video: ' + err.message);
@@ -887,7 +994,7 @@
     el.innerHTML = `<div class="card video-card">
       <p class="phase-title">📹 The play area</p>
       <p class="phase-sub">Recorded by ${esc(room.host)} while mapping the area.</p>
-      <video controls playsinline src="${room.video.url}?t=${encodeURIComponent(token)}&v=${room.video.v}"></video>
+      <video controls playsinline src="${esc(room.video.url)}?v=${room.video.v}"></video>
       <button class="btn primary big" id="video-close" style="margin-top:12px">Close</button></div>`;
     el.classList.remove('hidden');
     $('#video-close').onclick = () => { el.innerHTML = ''; el.classList.add('hidden'); };
@@ -902,8 +1009,8 @@
       const code = store.get('lg_room');
       if (code) {
         await connect();
-        const r = await emit('room:join', { code });
-        if (r.error) store.del('lg_room'); else enterGame(r.code);
+        const r = await act('join', { code });
+        if (r.error) store.del('lg_room'); else startRoom(r.room);
       }
     } catch (err) {
       if (err.status === 401) logout(); else show('screen-auth');

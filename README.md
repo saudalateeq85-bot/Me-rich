@@ -65,7 +65,27 @@ npm start
 # open http://localhost:3000
 ```
 
-## Publish it online (Render)
+## Publish it on Vercel (recommended)
+
+On Vercel the game uses **Supabase** (free) for accounts, rooms, live updates and recorded videos. The database tables and the video storage folder are created automatically.
+
+1. Go to [vercel.com](https://vercel.com) and sign up with GitHub.
+2. Click **Add New → Project**, import this repository, and click **Deploy**. The page will say *"Supabase is not connected"*, which is expected at this point.
+3. In the new project, open the **Storage** tab, choose **Supabase → Create** (free plan), and connect it to the project. Vercel adds all the Supabase settings automatically.
+4. Go to **Deployments**, open the menu (⋯) on the latest one and click **Redeploy**.
+5. Open your `https://your-project.vercel.app` link on your phone, then sign up and play.
+
+Vercel publishes the **production branch** (normally `main`). If the game code is on another branch, either merge it into `main` or change it under **Settings → Environments → Production → Branch Tracking**.
+
+**Notes:**
+- Recorded videos are limited to **50 MB** on Supabase's free plan, which is about 8 minutes. Longer recordings still make the map; only the video isn't shared.
+- If you connect Supabase yourself instead of through the Storage tab, add these environment variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and `POSTGRES_URL` (the database's "Transaction pooler" connection string).
+- If live updates don't arrive, check that Supabase → **Realtime → Settings** allows public channels.
+- Apple or Google Maps keys go under Vercel **Settings → Environment Variables** (see *Map setup*).
+
+## Publish it as a normal server (Render, Railway…)
+
+The same code also runs as one long-running Node server with no Supabase needed. Live updates go over Socket.IO, and accounts are saved to a file (or to Postgres if `DATABASE_URL` is set).
 
 Phones only share GPS and the camera with secure (`https://`) sites, so the game needs to be online to play outside.
 
@@ -82,7 +102,11 @@ To add Apple Maps or Google Maps later, open the service in Render, go to **Envi
 
 ## Tech
 
-- `server.js`: Express + Socket.IO. It handles accounts (scrypt-hashed passwords), rooms, the land grid and the capture rules. The server is authoritative.
+- `lib/game.js`: the game rules (land grid, trails, capturing loops, phases). Rooms are plain JSON, and the server is authoritative.
+- `lib/api.js`: the HTTP API (accounts with scrypt-hashed passwords, rooms, game actions), shared by both hosting modes.
+- `api/index.js`: the Vercel function, using Postgres + Supabase Realtime + Supabase Storage (`lib/store-pg.js`, `lib/supabase.js`).
+- `server.js`: the long-running Node server, using Socket.IO + file/memory storage (`lib/store-memory.js`).
+- `public/realtime.js`: live updates in the browser (Supabase or Socket.IO).
 - `public/maps.js`: the map layer. It uses Apple Maps (MapKit JS) or Google Maps when set up, otherwise Leaflet/OpenStreetMap. The server signs the MapKit tokens at `/api/mapkit-token`.
 - `public/app.js`: the single-page app (login, avatar, rooms, area recording, GPS tracking, game screen).
 - `public/preview3d.js`: the 3D flyover (MapLibre GL + free OpenFreeMap 3D buildings, no key needed).
