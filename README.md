@@ -65,13 +65,20 @@ npm start
 # open http://localhost:3000
 ```
 
-## Playing on phones
+## Publish it online (Render)
 
-Browsers only share GPS location over **HTTPS**, so for real outdoor games you need to deploy the site. Any Node.js host works (Render, Railway, Fly.io and similar):
+Phones only share GPS and the camera with secure (`https://`) sites, so the game needs to be online to play outside.
 
-- Build command: `npm install`
-- Start command: `npm start`
-- Env vars: the Apple or Google map settings above, `PORT`, and `DATA_DIR` (where accounts are saved; defaults to `./data`)
+1. Sign up at [render.com](https://render.com) with your GitHub account.
+2. Click **New → Blueprint**, pick this repository, and choose the branch `claude/peaceful-lamport-lxjdb3` if Render asks.
+3. Click **Apply**. Render installs everything and gives you a link like `https://land-grab-xxxx.onrender.com`.
+4. Open that link on your phone and share it with friends.
+
+To add Apple Maps or Google Maps later, open the service in Render, go to **Environment**, add the variables from *Map setup* above and save. Render restarts it automatically.
+
+**Free plan limits:**
+- The server sleeps after 15 minutes with nobody on it, and the first visit after that takes about a minute to wake up. Open the site a minute before you play.
+- Accounts reset whenever Render restarts or redeploys the app, because the free plan has no permanent storage. To keep accounts, switch to the Starter plan ($7/month), add a **Disk** mounted at `/var/data`, and set `DATA_DIR=/var/data`.
 
 ## Tech
 

@@ -73,6 +73,8 @@ function makeMapkitToken(origin) {
   return data + '.' + sig.toString('base64url');
 }
 
+app.get('/healthz', (req, res) => res.send('ok'));
+
 app.get('/api/config', (req, res) => res.json({
   appleMaps: appleEnabled,
   // Google Maps browser key (restrict it to your site's domain in Google Cloud Console).
