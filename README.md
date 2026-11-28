@@ -7,7 +7,7 @@ A real-life running game for you and your friends. The host draws the play area 
 1. **Sign up / log in** and customize your avatar (skin, hair, eyes, mouth, hat, team color).
 2. **Host a game** to get a 5-letter **room code**, and share it with friends so they can **join**.
 3. The **host makes the map** in one of two ways:
-   - **🔴 Record:** go to the place, press Record and run around its edge. The phone films with the camera and tracks GPS at the same time, and the GPS path becomes the play area. Keep the screen on, since the game asks the phone not to sleep.
+   - **🚶 Walk to draw:** go to the place, tap **Walk to draw the map**, and walk around its edge. At each corner, tap **📍 Corner here** for a clean, exact shape. The game averages a few GPS readings at each corner. Without corner taps, the walked path is used instead. You can also film a video while walking.
    - **Tap corners** on the map (Apple Maps or Google Maps), with search, and drag them to adjust.
 
    Then a **3D flyover** shows the area as glowing walls among the real 3D buildings. The host taps **Confirm** or **Redo**. The area is split into land squares (10–100 m), and the recorded video is shared so friends can watch it (📹 Area video). Anyone can open the **🧊 3D view** later to see everyone's land in 3D.

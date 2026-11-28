@@ -1538,7 +1538,8 @@
   async function startRecording({ camera = false } = {}) {
     if (rec) return;
     if (!navigator.geolocation) return toast('This device can’t share its location');
-    rec = { pts: [], chunks: [], startedAt: Date.now(), dist: 0, acc: null, shape: null, bestAcc: Infinity, readings: 0 };
+    rec = { pts: [], chunks: [], startedAt: Date.now(), dist: 0, acc: null, shape: null, bestAcc: Infinity, readings: 0,
+            recent: [], corners: [], cornerMarks: [], cornerShape: null };
     $('#rec').classList.remove('hidden');
     $('#sheet').classList.add('hidden');
     $('#rec-label').textContent = camera ? 'REC' : 'DRAWING';
@@ -1579,6 +1580,9 @@
     if (!rec) return;
     rec.acc = acc;
     rec.readings++;
+    rec.last = pt;
+    rec.recent.push({ pt, acc, t: Date.now() });
+    rec.recent = rec.recent.filter((x) => Date.now() - x.t < 10000);
     rec.bestAcc = Math.min(rec.bestAcc, acc);
     if (acc > REC_MAX_ACC) { rec.rough = (rec.rough || 0) + 1; updateRecUi(); return; } // too fuzzy to trust
     const last = rec.pts[rec.pts.length - 1];
@@ -1589,7 +1593,11 @@
     }
     rec.pts.push(pt);
     if (rec.shape) rec.shape.remove();
-    rec.shape = rec.pts.length >= 2 ? map.addPolygon([rec.pts], { color: '#ffcc33', weight: 5, fillColor: '#ffcc33', fillOpacity: 0.15 }) : null;
+    // With corners, the walked path is just a faint guide; without, it is the map.
+    const faint = rec.corners.length > 0;
+    rec.shape = rec.pts.length >= 2 ? map.addPolygon([rec.pts], faint
+      ? { color: '#ffffff', weight: 2, opacity: 0.4, fillOpacity: 0, dashArray: '4 6' }
+      : { color: '#ffcc33', weight: 5, fillColor: '#ffcc33', fillOpacity: 0.15 }) : null;
     if (!map.contains(pt, 0.15)) map.setView(pt, Math.max(map.getZoom(), 17));
     updateRecUi();
   }
@@ -1600,9 +1608,14 @@
     $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     $('#rec-dist').textContent = rec.dist > 1000 ? (rec.dist / 1000).toFixed(2) + ' km' : Math.round(rec.dist) + ' m';
     $('#rec-gps').textContent = rec.acc == null ? 'finding location…' : `GPS ±${Math.round(rec.acc)} m`;
-    let tip = 'Walk around the edge of your play area — your path draws the map.';
+    let tip = 'Walk around the edge of your play area. At each corner, tap 📍 Corner here.';
     const waited = Date.now() - rec.startedAt;
-    if (rec.pts.length > 2 && rec.dist > 60) {
+    const nc = rec.corners.length;
+    $('#rec-undo-corner').disabled = !nc;
+    if (nc) {
+      tip = nc < 3 ? `📍 ${nc} corner${nc === 1 ? '' : 's'} saved. Walk to the next corner and tap Corner here.`
+                   : `📍 ${nc} corners — walk to the next corner, or tap Finish map when you’ve done them all.`;
+    } else if (rec.pts.length > 2 && rec.dist > 60) {
       const back = Maps.distance(rec.pts[rec.pts.length - 1], rec.pts[0]);
       tip = back < 20 ? '✅ You’re back at the start — tap Finish map!' : `Keep going… ${Math.round(back)} m back to where you started.`;
     } else if (rec.acc == null && waited > 15000) {
@@ -1612,10 +1625,45 @@
         ? `⚠️ This device’s location is too rough (±${Math.round(rec.acc)} m). iPads without a SIM and laptops have no GPS — use a phone.`
         : 'Waiting for a stronger GPS signal — step into the open.';
     } else if (rec.pts.length) {
-      tip = `Drawing… ${rec.pts.length} points so far. Keep walking along the edge.`;
+      tip = 'Walk along the edge. At each corner, stop for a second and tap 📍 Corner here.';
     }
     $('#rec-tip').textContent = tip;
   }
+
+  // 📍 Save the spot you're standing on as a corner of the play area.
+  // Several recent readings are averaged (better ones count more) to cancel out GPS wobble.
+  function markCorner() {
+    if (!rec) return;
+    // Only the last few readings (the moments you're standing at the corner), not the walk there.
+    const now = Date.now();
+    const fresh = rec.recent.filter((x) => now - x.t < 5000).slice(-3);
+    const good = fresh.filter((x) => x.acc <= REC_MAX_ACC);
+    const use = good.length ? good : rec.recent.slice(-1);
+    if (!use.length) { toast('Still finding your location — wait a moment and try again.'); Sounds.play('error'); return; }
+    let w = 0, la = 0, ln = 0;
+    for (const x of use) { const k = 1 / Math.max(4, x.acc) ** 2; w += k; la += x.pt[0] * k; ln += x.pt[1] * k; }
+    const pt = [la / w, ln / w];
+    const prev = rec.corners[rec.corners.length - 1];
+    if (prev && Maps.distance(prev, pt) < 6) { toast('That’s the same spot as your last corner — walk to the next corner first.'); Sounds.play('error'); return; }
+    rec.corners.push(pt);
+    if (!good.length) toast(`⚠️ Location is rough here (±${Math.round(use[0].acc)} m) — this corner may be off.`, 4000);
+    Sounds.play('pop');
+    try { navigator.vibrate && navigator.vibrate(40); } catch { /* ignore */ }
+    drawCorners();
+    updateRecUi();
+  }
+
+  function drawCorners() {
+    if (!rec) return;
+    rec.cornerMarks.forEach((m) => m.remove());
+    if (rec.cornerShape) rec.cornerShape.remove();
+    rec.cornerMarks = rec.corners.map((c, i) => map.addMarker(c, `<div class="vertex">${i + 1}</div>`, 900));
+    rec.cornerShape = rec.corners.length >= 2
+      ? map.addPolygon([rec.corners], { color: '#ffcc33', weight: 5, fillColor: '#ffcc33', fillOpacity: 0.18 }) : null;
+  }
+
+  $('#rec-corner').onclick = markCorner;
+  $('#rec-undo-corner').onclick = () => { if (rec && rec.corners.length) { rec.corners.pop(); drawCorners(); updateRecUi(); } };
 
   async function stopRecording(keep) {
     if (!rec) return;
@@ -1624,6 +1672,8 @@
     clearInterval(r.timer);
     navigator.geolocation.clearWatch(r.watch);
     if (r.shape) r.shape.remove();
+    r.cornerMarks.forEach((m) => m.remove());
+    if (r.cornerShape) r.cornerShape.remove();
     let blob = null;
     if (r.recorder && r.recorder.state !== 'inactive') {
       await new Promise((resolve) => { r.recorder.onstop = resolve; r.recorder.stop(); });
@@ -1635,6 +1685,18 @@
     $('#sheet').classList.remove('hidden');
     keepAwake(room && room.phase === 'playing');
     if (!keep) return;
+
+    // Corners tapped? They make the map.
+    if (r.corners.length >= 3) {
+      draftPts = r.corners.slice();
+      recordedVideo = blob;
+      drawDraft();
+      renderPanel(true);
+      map.fitPoints(draftPts);
+      previewAndConfirm();
+      return;
+    }
+    if (r.corners.length) toast('You tapped fewer than 3 corners, so your walked path was used instead.', 5000);
 
     if (r.pts.length < 3 || r.dist < 30) {
       const mostlyRough = (r.rough || 0) > r.readings / 2;

@@ -183,6 +183,8 @@ label { display: block; margin-bottom: 12px; font-weight: 500; color: var(--mute
   background: rgba(22, 33, 58, .97); border-top: 1px solid var(--line); border-radius: 20px 20px 0 0;
 }
 .rec-bottom .row > .btn.big { flex: 2; }
+.rec-bottom .corner-row { margin-bottom: 10px; }
+.rec-bottom #rec-corner { font-size: 20px; padding: 16px; }
 .rec-tip { margin: 0 0 12px; text-align: center; font-weight: 600; }
 @media (min-width: 820px) { .rec-bottom { left: 16px; right: auto; bottom: 16px; width: 380px; border-radius: 20px; border: 1px solid var(--line); } }
 
