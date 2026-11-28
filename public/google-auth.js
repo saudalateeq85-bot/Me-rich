@@ -78,5 +78,19 @@
     });
   }
 
-  root.GoogleAuth = { init, onChange, user, idToken, signIn, signOut, claimName, saveAvatar, recordResult };
+  // Delete the saved profile, free the player name, and delete the Google sign-in for this game.
+  async function deleteAccount(username) {
+    const u = auth.currentUser;
+    if (username) await db.doc('usernames/' + username.toLowerCase()).delete().catch(() => {});
+    await db.doc('profiles/' + u.uid).delete();
+    try {
+      await u.delete();
+    } catch (e) {
+      if (e.code !== 'auth/requires-recent-login') throw e;
+      await u.reauthenticateWithPopup(new root.firebase.auth.GoogleAuthProvider());
+      await u.delete();
+    }
+  }
+
+  root.GoogleAuth = { init, onChange, user, idToken, signIn, signOut, claimName, saveAvatar, recordResult, deleteAccount };
 })(this);

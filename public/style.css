@@ -242,3 +242,13 @@ body.qr-mode .sheet { top: calc(max(12px, env(safe-area-inset-top)) + 60px); max
 .scan-result span { color: var(--muted); }
 .scan-result.good { border-color: var(--good); }
 .scan-result.bad { border-color: var(--danger); }
+
+/* install + footer */
+a { color: var(--accent); }
+.install-btn { width: 100%; margin-top: 14px; }
+.home-footer { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; padding: 0 16px 28px; font-size: 14px; }
+.linklike { background: none; border: 0; color: var(--muted); font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+#install-help { position: fixed; }
+.install-card { width: 100%; max-width: 420px; }
+.install-card ol { padding-left: 22px; line-height: 1.7; }
+.install-card .big-icon { font-size: 22px; }

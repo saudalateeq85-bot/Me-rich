@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { Server } = require('socket.io');
-const { handle } = require('./lib/api');
+const { handle, cleanupRooms } = require('./lib/api');
 const game = require('./lib/game');
 const { createMemoryStore, createPgStore } = require('./lib/context');
 
@@ -17,9 +17,12 @@ const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
 
 const store = process.env.DATABASE_URL ? createPgStore(process.env.DATABASE_URL) : createMemoryStore(DATA_DIR);
+// With in-memory rooms, videos left from before a restart belong to no room: remove them.
+if (!process.env.DATABASE_URL) fs.rmSync(VIDEO_DIR, { recursive: true, force: true });
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
 const app = express();
+express.static.mime.define({ 'application/manifest+json': ['webmanifest'] });
 const server = http.createServer(app);
 const io = new Server(server);
 
@@ -123,5 +126,8 @@ io.on('connection', (socket) => {
     socket.to('room-' + socket.data.code).emit('pos', { username: socket.data.username, pos });
   });
 });
+
+// Delete rooms (and their videos) nobody has used for 24 hours.
+setInterval(() => cleanupRooms(ctx), 60 * 60 * 1000).unref();
 
 server.listen(PORT, () => console.log(`Land Grab running on http://localhost:${PORT}`));

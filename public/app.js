@@ -183,6 +183,7 @@
     draft = { ...user.avatar };
     $('#hello').innerHTML = `Hi, ${esc(user.username)}! <span class="muted" style="font-size:14px">🏆 ${user.wins} wins · ${user.games} games</span>`;
     renderAvatarEditor();
+    $('#delete-account').classList.toggle('hidden', !googleMode);
     show('screen-home');
   }
 
@@ -1258,6 +1259,54 @@
     el.classList.remove('hidden');
     $('#video-close').onclick = () => { el.innerHTML = ''; el.classList.add('hidden'); };
   }
+
+  // ------------------------------------------------------------ install as an app
+  const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let installPrompt = null;
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  }
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; updateInstallBtn(); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; updateInstallBtn(); toast('📲 Land Grab is installed!'); });
+  function updateInstallBtn() { $('#install-btn').classList.toggle('hidden', standalone()); }
+  updateInstallBtn();
+
+  $('#install-btn').onclick = async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      await installPrompt.userChoice.catch(() => null);
+      installPrompt = null;
+      return;
+    }
+    const ua = navigator.userAgent;
+    const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const steps = ios
+      ? `<ol><li>Tap the <b>Share</b> button <span class="big-icon">⬆️</span> (${/CriOS/.test(ua) ? 'in Chrome it’s at the top right, next to the address bar' : 'at the bottom of Safari, or the top on iPad'}).</li>
+           <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
+           <li>Tap <b>Add</b>. Land Grab now has its own icon!</li></ol>
+         <p class="muted small-note">The first time you open the app, sign in once more — it keeps its own login.</p>`
+      : `<ol><li>Open your browser’s menu <span class="big-icon">⋮</span> (top right).</li>
+           <li>Tap <b>Install app</b> or <b>Add to Home screen</b>.</li>
+           <li>Confirm. Land Grab now has its own icon!</li></ol>`;
+    $('#install-steps').innerHTML = steps;
+    $('#install-help').classList.remove('hidden');
+  };
+  $('#install-close').onclick = () => $('#install-help').classList.add('hidden');
+
+  // ------------------------------------------------------------ delete account
+  $('#delete-account').onclick = async () => {
+    if (!me || !googleMode) return;
+    if (!confirm(`Delete your Land Grab account "${me.username}"? Your name, avatar and wins will be erased. This can’t be undone.`)) return;
+    try {
+      await api('/api/delete-account', {}).catch(() => {});
+      await GoogleAuth.deleteAccount(me.username);
+      toast('Your account was deleted. 👋', 5000);
+    } catch (e) {
+      toast('Couldn’t delete the account: ' + (e.message || e.code), 6000);
+      return;
+    }
+    logout();
+  };
 
   // ------------------------------------------------------------ boot
   (async function boot() {
