@@ -16,6 +16,8 @@
     { id: 'runner', icon: '🏃', name: 'Runner', desc: 'Run 1 km in total', test: (t) => t.distance >= 1000 },
     { id: 'marathon', icon: '🏅', name: 'Marathon', desc: 'Run 42 km in total', test: (t) => t.distance >= 42195 },
     { id: 'crowned', icon: '👑', name: 'Crowned', desc: 'Win a crown zone', test: (t) => t.zones >= 1 },
+    { id: 'combo', icon: '🔥', name: 'On fire', desc: 'Get a x3 combo', test: (t) => t.bestCombo >= 3 },
+    { id: 'streak', icon: '📆', name: 'Every day', desc: 'Play 3 days in a row', test: (t) => t.bestStreak >= 3 },
   ];
 
   // Avatar items unlocked by level.
@@ -89,6 +91,26 @@
     return { level, xp: xp || 0, from, to, progress: (xp - from) / (to - from) };
   }
 
+  // 🥉 → 💎 Ranks by level.
+  const RANKS = [
+    { id: 'bronze', icon: '🥉', name: 'Bronze', from: 1 },
+    { id: 'silver', icon: '🥈', name: 'Silver', from: 5 },
+    { id: 'gold', icon: '🥇', name: 'Gold', from: 10 },
+    { id: 'diamond', icon: '💎', name: 'Diamond', from: 20 },
+  ];
+  const rankFor = (xp) => { const lv = levelFor(xp || 0); return RANKS.filter((r) => lv >= r.from).pop(); };
+
+  // Weekly leaderboard key, e.g. "w2026_48" (ISO week).
+  function weekKey(at) {
+    const d = new Date(at || Date.now());
+    const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    const day = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - day);
+    const y = t.getUTCFullYear(), w = Math.ceil(((t - Date.UTC(y, 0, 1)) / 86400000 + 1) / 7);
+    return `w${y}_${w}`;
+  }
+  const dayBefore = (date) => new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+
   const emptyTotals = () => ({ games: 0, wins: 0, steals: 0, cuts: 0, powerups: 0, flags: 0, cells: 0, bestLoop: 0, teamWins: 0, distance: 0, zones: 0 });
 
   // Add one finished game to a profile. Returns the updated fields plus what's new.
@@ -106,6 +128,7 @@
     totals.bestLoop = Math.max(totals.bestLoop, s.bestLoop || 0);
     totals.distance += Math.round(s.distance || 0);
     totals.zones += s.zones || 0;
+    totals.bestCombo = Math.max(totals.bestCombo || 0, s.bestCombo || 0);
     if (result.won && result.team) totals.teamWins++;
     // Daily challenges
     const date = today(result.at);
@@ -115,7 +138,16 @@
       daily.progress[c.id] = (daily.progress[c.id] || 0) + (m[c.metric] || 0);
       if (!daily.done.includes(c.id) && daily.progress[c.id] >= c.goal) { daily.done.push(c.id); completed.push(c); }
     }
-    const gained = xpFor(result) + completed.reduce((n, c) => n + c.xp, 0);
+    // 🔥 Daily streak: play on consecutive days for bonus XP.
+    const prevStreak = p.streak || { last: null, days: 0 };
+    let streak = prevStreak, streakBonus = 0, newDay = false;
+    if (prevStreak.last !== date) {
+      newDay = true;
+      streak = { last: date, days: prevStreak.last === dayBefore(date) ? (prevStreak.days || 0) + 1 : 1 };
+      streakBonus = streak.days > 1 ? Math.min(streak.days, 7) * 5 : 0;
+    }
+    totals.bestStreak = Math.max(totals.bestStreak || 0, streak.days);
+    const gained = xpFor(result) + completed.reduce((n, c) => n + c.xp, 0) + streakBonus;
     const xp = (p.xp || 0) + gained;
     const unlockedNow = [];
     for (const [key, items] of Object.entries(UNLOCKS)) {
@@ -129,15 +161,17 @@
                     distance: Math.round(s.distance || 0) };
     const history = [entry, ...(p.history || [])].slice(0, 15);
     return {
-      fields: { games: totals.games, wins: totals.wins, xp, totals, badges, history, daily },
+      fields: { games: totals.games, wins: totals.wins, xp, totals, badges, history, daily, streak,
+                weekly: { [weekKey(result.at)]: ((p.weekly || {})[weekKey(result.at)] || 0) + gained } },
       gained, newBadges, completed, unlockedNow, levelUp: levelFor(xp) > levelFor(p.xp || 0),
+      streakDays: streak.days, streakBonus, newDay, rankUp: rankFor(xp).id !== rankFor(p.xp || 0).id ? rankFor(xp) : null,
     };
   }
 
   const badge = (id) => BADGES.find((b) => b.id === id);
 
   const Progress = { BADGES, UNLOCKS, CHALLENGES, xpFor, levelFor, levelInfo, applyResult, badge,
-    unlockLevel, isUnlocked, lockAvatar, dailyFor, dailyStatus, today };
+    unlockLevel, isUnlocked, lockAvatar, dailyFor, dailyStatus, today, RANKS, rankFor, weekKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = Progress;
   else root.Progress = Progress;
 })(this);

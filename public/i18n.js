@@ -221,6 +221,16 @@
     // running & badges
     'Runner': 'عدّاء', 'Run 1 km in total': 'اركض 1 كم بالمجموع', 'Marathon': 'ماراثون', 'Run 42 km in total': 'اركض 42 كم بالمجموع',
     'Crowned': 'المتوَّج', 'Win a crown zone': 'افز بمنطقة التاج', 'Run 500 m': 'اركض 500 م',
+    // fun update
+    '⚡ Quick round (3 minutes, power-ups come faster)': '⚡ جولة سريعة (3 دقائق، والقوى الخارقة تجي أسرع)',
+    '🤖 Bots': '🤖 بوتات', 'Computer players that run, capture and steal.': 'لاعبين كمبيوتر يركضون ويستولون ويسرقون.',
+    'Fewer bots': 'بوتات أقل', 'More bots': 'بوتات أكثر',
+    '⚡ Power-ups & crown zones on the map': '⚡ قوى خارقة ومناطق تاج على الخريطة',
+    '🖌️ A paint brush appeared on the map!': '🖌️ ظهرت فرشاة رسم على الخريطة!', '👻 A ghost potion appeared on the map!': '👻 ظهرت جرعة شبح على الخريطة!',
+    'Bots only play GPS games': 'البوتات تلعب ألعاب الـ GPS فقط', 'Add bots before the game starts': 'أضف البوتات قبل بداية اللعبة',
+    'Bronze': 'برونزي', 'Silver': 'فضي', 'Gold': 'ذهبي', 'Diamond': 'ماسي',
+    'This week': 'هذا الأسبوع', 'All time': 'كل الأوقات', 'No games yet this week — be the first!': 'ما فيه ألعاب هذا الأسبوع — كن الأول!',
+    'On fire': 'مشتعل', 'Get a x3 combo': 'حقق كومبو x3', 'Every day': 'كل يوم', 'Play 3 days in a row': 'العب 3 أيام ورا بعض',
   };
 
   // Rich sentences (with bold words) are translated as a whole (data-i18n-html in the page).
@@ -313,6 +323,15 @@
     [/^(.+) — (.+)$/, (m) => (AR[m[2]] || /^(✅|🚩|⚔️|🔒|🤝)/.test(m[1]) ? `${tr(m[1])} — ${tr(m[2])}` : null)],
     [/^Flag (\d+)$/, (m) => `علم ${m[1]}`],
     [/^👑 (.+) won the crown zone!$/, (m) => `👑 ${N(m[1])} فاز بمنطقة التاج!`],
+    [/^🖌️ (.+) got a paint brush — every square they step on is theirs for 20s!$/, (m) => `🖌️ ${N(m[1])} أخذ فرشاة رسم — كل مربع يدوس عليه يصير له لمدة 20 ثانية!`],
+    [/^👻 (.+) turned into a ghost — their trail is invisible for 45s!$/, (m) => `👻 ${N(m[1])} صار شبح — مساره مخفي لمدة 45 ثانية!`],
+    [/^🔥 COMBO x(\d+)!$/, (m) => `🔥 كومبو x${m[1]}!`],
+    [/^🔥 (.+) COMBO x(\d+)!$/, (m) => `🔥 ${N(m[1])} كومبو x${m[2]}!`],
+    [/^🔥 (\d+)-day streak$/, (m) => `🔥 ${m[1]} أيام ورا بعض`],
+    [/^🔥 (\d+)-day streak! \+(\d+) XP$/, (m) => `🔥 ${m[1]} أيام ورا بعض! +${m[2]} خبرة`],
+    [/^(\S+) New rank:$/u, (m) => `${m[1]} رتبة جديدة:`],
+    [/^(🥉|🥈|🥇|💎) (Bronze|Silver|Gold|Diamond)$/u, (m) => `${m[1]} ${AR[m[2]]}`],
+    [/^(🥉|🥈|🥇|💎) Level (\d+) · (\d+) wins$/u, (m) => `${m[1]} المستوى ${m[2]} · ${m[3]} فوز`],
     [/^Too many corners \(the most is (\d+)\)$/, (m) => `زوايا كثيرة (الحد ${m[1]})`],
     [/^You: (\d+)\/(\d+) s$/, (m) => `أنت: ${m[1]}/${m[2]} ث`],
     [/^(\d+)s$/, (m) => `${m[1]} ث`],

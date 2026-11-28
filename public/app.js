@@ -305,7 +305,10 @@
   }
 
   function handleGameEvent(e) {
-    toast(e.text);
+    if (e.type === 'combo') comboBanner(e.n, e.who);
+    else toast(e.text);
+    if (e.cells && e.who) scorePop(e.who, `+${e.cells}`);
+    if (me && (e.victim === me.username || (e.victims || []).includes(me.username))) shake();
     const mine = me && e.who === me.username;
     const hitMe = me && (e.victim === me.username || (e.victims || []).includes(me.username));
     try { // 📳 buzz on phones that support it
@@ -318,6 +321,33 @@
     else if (e.type === 'powerup') Sounds.play(mine ? 'powerup' : 'pop');
     else if (e.type === 'powerup-spawn') Sounds.play('pop');
     else if (e.type === 'shielded') Sounds.play('error');
+    else if (e.type === 'combo') Sounds.play('bigCapture');
+    else if (e.type === 'zone' || e.type === 'zone-won') Sounds.play(mine ? 'win' : 'powerup');
+  }
+
+  // "+36" floating up from a player's avatar.
+  function scorePop(username, text) {
+    const p = playerMap.get(username);
+    const pos = p && (me && username === me.username ? myPos() : p.pos);
+    if (!map || !pos || room.mode === 'qr') return;
+    const h = map.addMarker(pos, `<div class="score-pop" style="--c:${p.color}">${esc(text)}</div>`, 3000);
+    setTimeout(() => h.remove(), 1800);
+  }
+  function comboBanner(n, who) {
+    const el = document.createElement('div');
+    el.className = 'combo-banner';
+    el.textContent = `🔥 COMBO x${n}!`;
+    const sub = document.createElement('small');
+    sub.textContent = who;
+    sub.className = 'notranslate';
+    el.appendChild(sub);
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1700);
+  }
+  function shake() {
+    const el = $('#screen-game');
+    el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake');
+    setTimeout(() => el.classList.remove('shake'), 500);
   }
 
   async function saveDraftIfChanged() {
@@ -349,7 +379,8 @@
   $('#layer-btn').onclick = () => {
     if (!map) return;
     const sat = map.toggleSatellite();
-    $('#layer-btn').textContent = sat ? '🗺️' : '🛰️';
+    const name = map.layerName ? map.layerName() : (sat ? 'satellite' : 'street');
+    $('#layer-btn').textContent = { game: '🗺️', street: '🛰️', satellite: '🎮' }[name] || '🛰️';
   };
 
   $('#locate-btn').onclick = () => {
@@ -401,6 +432,8 @@
     const handles = [];
     trailGroups.set(username, handles);
     if (!area || !trail || !trail.length) return;
+    const pl = playerMap.get(username);
+    if (pl && pl.ghostUntil > Date.now() && !(me && username === me.username)) return; // 👻 invisible trail
     const color = colorOf(username);
     for (const idx of trail) {
       handles.push(map.addRect(cellBounds(idx), { weight: 1.5, color, dashArray: '4 3', fillColor: color, fillOpacity: 0.22 }));
@@ -424,7 +457,8 @@
   }
 
   function avatarHtml(p, isMe) {
-    return `<div class="pmarker ${isMe ? 'me' : ''} ${p.shieldFor > 0 ? 'shielded' : ''}" style="--c:${p.color}"><div class="ring">${Avatar.svg(p.avatar, 40)}</div><div class="tag">${esc(p.username)}</div></div>`;
+    const st = `${p.shieldFor > 0 ? 'shielded' : ''} ${p.paintFor > 0 ? 'painting' : ''} ${p.ghostFor > 0 ? 'ghost' : ''}`;
+    return `<div class="pmarker ${isMe ? 'me' : ''} ${st}" style="--c:${p.color}">${p.isBot ? '<span class="bot-tag">🤖</span>' : ''}<div class="ring">${Avatar.svg(p.avatar, 40)}</div><div class="tag">${esc(p.username)}</div></div>`;
   }
 
   function updateMarker(p) {
@@ -433,7 +467,7 @@
     if (!map) return;
     const m = markers.get(p.username);
     if (!pos) { if (m) { m.handle.remove(); markers.delete(p.username); } return; }
-    const key = p.color + JSON.stringify(p.avatar) + (p.shieldFor > 0);
+    const key = p.color + JSON.stringify(p.avatar) + (p.shieldFor > 0) + (p.paintFor > 0) + (p.ghostFor > 0);
     if (!m) {
       markers.set(p.username, { key, handle: map.addMarker(pos, avatarHtml(p, isMe), isMe ? 1000 : 0) });
     } else {
@@ -632,7 +666,7 @@
   });
 
   // ------------------------------------------------------------ game screen
-  let timerInt = null, endsAt = 0, panelKey = '', tickSent = false, lastBeep = 0;
+  let timerInt = null, endsAt = 0, panelKey = '', tickSent = false, lastBeep = 0, lastBotTick = 0;
 
   function enterGame(code) {
     store.set('lg_room', code);
@@ -721,6 +755,8 @@
     for (const p of data.players) {
       const old = prevPlayers.get(p.username);
       if (old && old.pos && !p.pos) p.pos = old.pos;
+      const t = Date.now();
+      p.ghostUntil = t + (p.ghostFor || 0); p.paintUntil = t + (p.paintFor || 0); p.shieldUntil = t + (p.shieldFor || 0);
       playerMap.set(p.username, p);
     }
 
@@ -841,7 +877,8 @@
     const ids = new Set(list.map((x) => x.id));
     for (const [id, h] of puMarkers) if (!ids.has(id)) { h.remove(); puMarkers.delete(id); }
     for (const pu of list) {
-      if (!puMarkers.has(pu.id)) puMarkers.set(pu.id, map.addMarker(cellCenter(pu.idx), `<div class="pu" title="${pu.type}">${pu.type === 'shield' ? '🛡️' : '💣'}</div>`, 500));
+      const icon = { shield: '🛡️', bomb: '💣', paint: '🖌️', ghost: '👻' }[pu.type] || '🎁';
+      if (!puMarkers.has(pu.id)) puMarkers.set(pu.id, map.addMarker(cellCenter(pu.idx), `<div class="pu" title="${pu.type}">${icon}</div>`, 500));
     }
   }
 
@@ -869,6 +906,8 @@
       if (room.zone.cells.includes(cell) && Date.now() - lastMove.t > 2500) { lastMove = { cell, t: Date.now() }; sendMove(here); }
     }
     if (room.zone) renderZone();
+    // Bots move when the game is ticked; the host keeps it ticking while bots play.
+    if (room.host === me.username && room.players.some((p) => p.isBot) && Date.now() - lastBotTick > 2000) { lastBotTick = Date.now(); act('tick'); }
     const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
     if (s === 0 && !tickSent) { tickSent = true; act('tick'); setTimeout(() => { tickSent = false; }, 5000); }
     if (s > 0 && s <= 10 && s !== lastBeep) { lastBeep = s; Sounds.play('tick'); }
@@ -883,13 +922,13 @@
     const list = [...playerMap.values()].sort((a, b) => b.score - a.score);
     const now = Date.now();
     for (const p of list) {
-      p.connected = p.username === me.username || now + clockOffset - p.lastSeen < 75000 || now - (lastHeard.get(p.username) || 0) < 60000;
+      p.connected = p.isBot || p.username === me.username || now + clockOffset - p.lastSeen < 75000 || now - (lastHeard.get(p.username) || 0) < 60000;
     }
     const teamTotals = room.settings.teams ? ['red', 'blue'].map((t) => ({ t, n: list.filter((p) => p.team === t).reduce((a, p) => a + (p.score || 0), 0) })) : null;
     $('#players').innerHTML = (teamTotals && (area || room.mode === 'qr') ? `<div class="team-scores small">${teamTotals.map((x) => `<div style="--c:${x.t === 'red' ? '#e63946' : '#3a86ff'}"><b>${x.n}</b><span>${x.t === 'red' ? 'Red' : 'Blue'}</span></div>`).join('')}</div>` : '') + `<div class="players">${list.map((p) => `
       <div class="player ${p.connected ? '' : 'offline'}" style="--c:${p.color}">
         <div class="pav">${Avatar.svg(p.avatar, 34)}</div>
-        <div class="pname">${esc(p.username)} ${p.username === room.host ? '👑' : ''}${p.shieldFor > 0 ? ' 🛡️' : ''} ${p.username === me.username ? '<small>(you)</small>' : ''} ${p.connected ? '' : '<small>offline</small>'}</div>
+        <div class="pname">${p.isBot ? '🤖 ' : `<span class="rank-ic" title="${Progress.rankFor(p.xp).name}">${Progress.rankFor(p.xp).icon}</span> `}${esc(p.username)} ${p.username === room.host ? '👑' : ''}${p.shieldFor > 0 ? ' 🛡️' : ''}${p.paintFor > 0 ? ' 🖌️' : ''}${p.ghostFor > 0 ? ' 👻' : ''} ${p.username === me.username ? '<small>(you)</small>' : ''} ${p.connected ? '' : '<small>offline</small>'}</div>
         ${area || room.mode === 'qr' ? `<div class="pscore">${p.score}<span class="muted" style="font-size:12px"> · ${total ? Math.round((p.score / total) * 100) : 0}%</span></div>` : ''}
       </div>`).join('')}</div>`;
   }
@@ -915,7 +954,7 @@
     panelKey = key;
     const s = room.settings;
     const host = esc(room.host);
-    const durationSel = `<label>Game length<select id="duration">${opt([5, 10, 15, 20, 30, 45, 60, 90, 120], s.duration, (v) => v + ' min')}</select></label>`;
+    const durationSel = `<label>Game length<select id="duration">${opt([3, 5, 10, 15, 20, 30, 45, 60, 90, 120], s.duration, (v) => v + ' min')}</select></label>`;
     let html = '';
 
     const modeSwitch = isHost && room.phase === 'lobby' ? `
@@ -1055,8 +1094,14 @@
     const st = room.settings;
     return `<div class="toggles">
       <p class="muted small-note" style="margin:0 0 4px">Game options</p>
+      <label class="toggle"><input type="checkbox" id="opt-quick" ${st.quick ? 'checked' : ''}> ⚡ Quick round (3 minutes, power-ups come faster)</label>
       <label class="toggle"><input type="checkbox" id="opt-teams" ${st.teams ? 'checked' : ''}> 👥 Teams (Red vs Blue)</label>
-      ${room.mode !== 'qr' ? `<label class="toggle"><input type="checkbox" id="opt-powerups" ${st.powerups !== false ? 'checked' : ''}> ⚡ Power-ups on the map (🛡️ shields &amp; 💣 land bombs)</label>` : ''}
+      ${room.mode !== 'qr' ? `<div class="bots-row"><span>🤖 Bots</span>
+        <button type="button" class="btn small" id="bots-minus" aria-label="Fewer bots">−</button>
+        <b>${room.players.filter((p) => p.isBot).length}</b>
+        <button type="button" class="btn small" id="bots-plus" aria-label="More bots">+</button>
+        <small class="muted">Computer players that run, capture and steal.</small></div>` : ''}
+      ${room.mode !== 'qr' ? `<label class="toggle"><input type="checkbox" id="opt-powerups" ${st.powerups !== false ? 'checked' : ''}> ⚡ Power-ups &amp; crown zones on the map</label>` : ''}
       <label class="toggle"><input type="checkbox" id="opt-chat" ${st.chat !== false ? 'checked' : ''}> 💬 Room chat (turn off for young kids)</label>
     </div>`;
   }
@@ -1225,6 +1270,15 @@
     // Options & teams
     const opt = async (key, val) => { const r = await act('settings', { [key]: val }); if (r.error) toast(r.error); };
     const t1 = $('#opt-teams'); if (t1) t1.onchange = () => opt('teams', t1.checked);
+    const t0 = $('#opt-quick');
+    if (t0) t0.onchange = async () => { const r = await act('settings', t0.checked ? { quick: true, duration: 3 } : { quick: false, duration: 15 }); if (r.error) toast(r.error); };
+    const bots = (delta) => async () => {
+      const n = room.players.filter((p) => p.isBot).length + delta;
+      const r = await act('bots', { count: n });
+      if (r.error) toast(r.error); else Sounds.play('pop');
+    };
+    on('bots-minus', bots(-1));
+    on('bots-plus', bots(1));
     const t2 = $('#opt-powerups'); if (t2) t2.onchange = () => opt('powerups', t2.checked);
     const t3 = $('#opt-chat'); if (t3) t3.onchange = () => opt('chat', t3.checked);
     document.querySelectorAll('[data-team]').forEach((b) => {
@@ -1344,6 +1398,8 @@
       ${ran >= 10 ? `<div class="new-badge">🏃 You ran ${fmtDist(ran)}!</div>` : ''}
       ${out.newBadges.map((id) => { const b = Progress.badge(id); return `<div class="new-badge">${b.icon} New badge: <b>${esc(b.name)}</b> — ${esc(b.desc)}</div>`; }).join('')}
       ${(out.completed || []).map((c) => `<div class="new-badge">📅 Challenge done: <b>${esc(c.text)}</b> +${c.xp} XP</div>`).join('')}
+      ${out.streakBonus ? `<div class="new-badge">🔥 ${out.streakDays}-day streak! +${out.streakBonus} XP</div>` : ''}
+      ${out.rankUp ? `<div class="new-badge">${out.rankUp.icon} New rank: <b>${out.rankUp.name}</b>!</div>` : ''}
       ${(out.unlockedNow || []).map((u) => `<div class="new-badge">🎁 Unlocked: <b>${esc(u.value)}</b> ${u.key === 'pet' ? 'pet' : 'hat'}! Try it on your avatar.</div>`).join('')}`;
   }
 
@@ -1361,6 +1417,9 @@
     const li = Progress.levelInfo(me.xp || 0);
     const have = new Set(me.badges || []);
     $('#profile-box').innerHTML = `
+      <div class="rank-row"><span class="rank-badge">${Progress.rankFor(me.xp).icon} ${Progress.rankFor(me.xp).name}</span>
+        ${me.streak && me.streak.days > 1 && [Progress.today(), new Date(Date.now() - 86400000).toISOString().slice(0, 10)].includes(me.streak.last)
+          ? `<span class="streak-badge">🔥 ${me.streak.days}-day streak</span>` : ''}</div>
       <div class="level-row"><span class="level">Lv ${li.level}</span>
         <div class="xpbar"><div style="width:${Math.max(3, Math.round(li.progress * 100))}%"></div></div>
         <span class="muted xp">${li.xp} / ${li.to} XP</span></div>
@@ -1390,26 +1449,30 @@
       </div>`).join('')}</div>` : '<p class="muted">No games yet — go play one!</p>'}`);
   }
 
-  async function openLeaderboard() {
-    openModal('<h2>🏆 Leaderboard</h2><p class="muted" id="lb-body">Loading…</p>');
+  async function openLeaderboard(period = 'week') {
+    openModal(`<h2>🏆 Leaderboard</h2>
+      <div class="tabs lb-tabs"><button class="tab ${period === 'week' ? 'active' : ''}" data-lb="week">This week</button><button class="tab ${period === 'all' ? 'active' : ''}" data-lb="all">All time</button></div>
+      <p class="muted" id="lb-body">Loading…</p>`);
+    document.querySelectorAll('[data-lb]').forEach((b) => { b.onclick = () => openLeaderboard(b.dataset.lb); });
+    const week = period === 'week' ? Progress.weekKey() : null;
     let players = [];
     try {
-      players = googleMode ? await GoogleAuth.leaderboard() : (await api('/api/leaderboard')).players;
+      players = googleMode ? await GoogleAuth.leaderboard(week) : (await api('/api/leaderboard' + (week ? '?period=week' : ''))).players;
     } catch (e) {
       const b = $('#lb-body'); if (b) b.textContent = 'Couldn’t load the leaderboard.';
       return;
     }
     const body = $('#lb-body');
     if (!body) return;
-    if (!players.length) { body.textContent = 'No one has finished a game yet.'; return; }
+    if (!players.length) { body.textContent = week ? 'No games yet this week — be the first!' : 'No one has finished a game yet.'; return; }
     const div = document.createElement('div');
     div.className = 'list';
     div.innerHTML = players.map((p, i) => `
       <div class="list-row ${me && p.username === me.username ? 'me' : ''}">
         <span class="lr-icon">${['🥇', '🥈', '🥉'][i] || i + 1}</span>
         <span class="mini-av big">${Avatar.svg(p.avatar, 30)}</span>
-        <span class="lr-main"><b>${esc(p.username)}</b><br><small class="muted">Level ${Progress.levelFor(p.xp || 0)} · ${p.wins || 0} wins</small></span>
-        <span class="lr-side">${p.xp || 0} XP</span>
+        <span class="lr-main"><b>${esc(p.username)}</b><br><small class="muted">${Progress.rankFor(p.xp).icon} Level ${Progress.levelFor(p.xp || 0)} · ${p.wins || 0} wins</small></span>
+        <span class="lr-side">${week ? p.weekXp || 0 : p.xp || 0} XP</span>
       </div>`).join('');
     body.replaceWith(div);
   }

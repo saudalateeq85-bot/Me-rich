@@ -331,13 +331,18 @@
   function createLeaflet(el) {
     const map = L.map(el, { zoomControl: false, preferCanvas: true }).setView([20, 0], 2);
     const renderer = L.canvas({ padding: 0.5 });
+    // 🎮 Dark "game" map by default; the layer button cycles game → street → satellite.
+    const game = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 20, subdomains: 'abcd', attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    }).addTo(map);
     const street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(map);
+    });
     const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 19, attribution: 'Imagery &copy; Esri',
     });
-    let usingSat = false, clickFn = null, draftLayer = L.layerGroup().addTo(map);
+    const layers = [game, street, sat];
+    let layerIdx = 0, clickFn = null, draftLayer = L.layerGroup().addTo(map);
     map.on('click', (e) => clickFn && clickFn(e.latlng.lat, e.latlng.lng));
     const opts = (s) => ({ renderer, interactive: false, ...s });
 
@@ -351,10 +356,12 @@
       onClick: (fn) => { clickFn = fn; },
       resize: () => map.invalidateSize(),
       toggleSatellite: () => {
-        usingSat = !usingSat;
-        if (usingSat) { map.removeLayer(street); sat.addTo(map); } else { map.removeLayer(sat); street.addTo(map); }
-        return usingSat;
+        map.removeLayer(layers[layerIdx]);
+        layerIdx = (layerIdx + 1) % layers.length;
+        layers[layerIdx].addTo(map);
+        return layerIdx === 2; // true = satellite showing
       },
+      layerName: () => ['game', 'street', 'satellite'][layerIdx],
       search: async (q) => {
         try {
           const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q));

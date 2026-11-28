@@ -80,9 +80,11 @@
   }
 
   // Top players by XP.
-  async function leaderboard() {
-    const snap = await db.collection('profiles').orderBy('xp', 'desc').limit(20).get();
-    return snap.docs.map((d) => d.data()).filter((p) => p.username);
+  async function leaderboard(week) {
+    const field = week ? `weekly.${week}` : 'xp';
+    const snap = await db.collection('profiles').orderBy(field, 'desc').limit(20).get();
+    return snap.docs.map((d) => d.data()).filter((p) => p.username)
+      .map((p) => (week ? { ...p, weekXp: (p.weekly || {})[week] || 0 } : p));
   }
 
   // Delete the saved profile, free the player name, and delete the Google sign-in for this game.

@@ -26,10 +26,18 @@ A real-life running game for you and your friends. The host draws the play area 
 - **⚡ Power-ups (GPS games):** boxes appear on the map every ~45 s. Walk onto one to grab it.
   - 🛡️ **Shield** (60 s): your land can't be stolen and your trail can't be cut.
   - 💣 **Land bomb:** instantly claims a 5×5 block around it.
+  - 🖌️ **Paint brush** (20 s): every square you step on becomes yours, with no loop needed.
+  - 👻 **Ghost** (45 s): others can't see your trail and nobody can cut it.
+- **🤖 Bots (GPS games):** the host adds up to 5 computer players that run, capture, chase trails and steal. You can play alone, or test at home in test mode.
+- **⚡ Quick round:** a 3-minute game where power-ups and crown zones come much faster.
+- **🔥 Combos:** capture again within 45 s to build a combo (x3, x4…) with a banner and bonus XP.
+- **🥉 Ranks & streaks:** Bronze → Silver → Gold → Diamond by level; play every day for a streak bonus.
+- **🏆 Weekly leaderboard:** "This week" and "All time" tabs.
+- **🎮 Game look:** a dark game map (🗺️/🛰️ button for street or satellite), +N score pop-ups and screen shake when you're robbed.
 - **⭐ Golden flags (QR games):** about one flag in four is worth 3 points.
 - **💬 Chat & reactions:** room chat with a word filter, and emoji reactions that float above your avatar. The host can switch chat off.
 - **🔊 Sounds:** captures, steals, cuts, power-ups, the countdown and the winner. Mute with the 🔊 button.
-- **🏅 Progress:** XP and levels, 12 badges, match history, and an all-time leaderboard.
+- **🏅 Progress:** XP and levels, badges, match history, and leaderboards.
 - **🎁 Unlockable avatar items:** new hats (🧙 wizard Lv 3, ⚔️ viking Lv 5, 🥷 ninja Lv 7, 😇 halo Lv 10) and pets (🐱 cat Lv 2, 🐶 dog Lv 4, 🐲 dragon Lv 8). The server enforces the unlock levels.
 - **📅 Daily challenges:** three a day (the same for everyone), each worth bonus XP.
 - **📺 Watch mode:** tap **👀 Watch** with a room code to follow a game on a big screen without playing or sharing location.
