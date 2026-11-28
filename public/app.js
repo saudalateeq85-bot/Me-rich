@@ -173,7 +173,7 @@
       startRoom(r.room);
       if (flag) {
         const res = await scanCode(flag);
-        toast(res.title + (res.detail ? ' — ' + res.detail : ''), 5000);
+        toast(t(res.title) + (res.detail ? ' — ' + t(res.detail) : ''), 5000);
       }
     } catch { store.del('lg_room'); }
   }
@@ -879,7 +879,7 @@
       if (isHost) {
         html = modeSwitch + `
           <p class="phase-title">👑 Make the play area</p>
-          <p class="phase-sub">Go to the place you want to play, press <b>Walk to draw</b> and walk or run around its edge — your path draws the map. Or tap corners on the map.</p>
+          <p class="phase-sub">Go to the place you want to play, press Walk to draw and walk or run around its edge — your path draws the map. Or tap corners on the map.</p>
           <button class="btn primary big" id="rec-start" style="margin-bottom:8px">🚶 Walk to draw the map</button>
           <label class="toggle"><input type="checkbox" id="rec-film"> 📹 Also film a video while walking</label>
           <form id="search-form" class="join-row" style="margin-bottom:10px"><input id="search-q" placeholder="Search a place…" style="letter-spacing:0;text-align:left;font-weight:500;text-transform:none"><button class="btn" type="submit">🔍</button></form>
@@ -989,7 +989,7 @@
     }
     if (room.phase === 'claiming') {
       if (!isHost) return `<p class="phase-title">🙈 Get ready!</p>
-        <p class="phase-sub">${host} is hiding ${flags.length} flags. When the game starts, find them and tap <b>📷 Scan a flag</b>. Scan a friend’s flag to steal it!</p>
+        <p class="phase-sub">${host} is hiding ${flags.length} flags. When the game starts, find them and tap 📷 Scan a flag. Scan a friend’s flag to steal it!</p>
         <div id="flags-board"></div>`;
       return `<p class="phase-title">🖨️ Print &amp; hide the flags</p>
         <p class="phase-sub">Print the QR codes, cut them out and hide them around your play area. Give each flag a fun name if you like (like “Big tree”).</p>
@@ -1145,7 +1145,7 @@
       const v = $('#type-code-input').value.trim();
       if (!v) return;
       const res = await scanCode(v);
-      toast(res.title + (res.detail ? ' — ' + res.detail : ''), 4000);
+      toast(t(res.title) + (res.detail ? ' — ' + t(res.detail) : ''), 4000);
       if (res.ok) $('#type-code-input').value = '';
     };
   }
@@ -1266,7 +1266,7 @@
       </div>
       <div class="row" style="margin-bottom:14px"><button class="btn small" id="history-btn">📜 Match history</button><button class="btn small" id="leaderboard-btn">🏆 Leaderboard</button></div>`;
     document.querySelectorAll('[data-badge]').forEach((b) => {
-      b.onclick = () => { const x = Progress.badge(b.dataset.badge); toast(`${x.icon} ${x.name} — ${x.desc}${have.has(x.id) ? ' ✅' : ''}`, 3500); };
+      b.onclick = () => { const x = Progress.badge(b.dataset.badge); toast(`${x.icon} ${t(x.name)} — ${t(x.desc)}${have.has(x.id) ? ' ✅' : ''}`, 3500); };
     });
     $('#history-btn').onclick = openHistory;
     $('#leaderboard-btn').onclick = openLeaderboard;
@@ -1314,12 +1314,13 @@
     qr.addData(link);
     qr.make();
     openModal(`<h2>📨 Invite friends</h2>
-      <p class="muted">Friends can scan this with their camera, or use the room code <b class="big-code">${room.code}</b>.</p>
+      <p class="muted">Friends can scan this with their camera, or use the room code:</p>
+      <p class="center"><b class="big-code notranslate">${room.code}</b></p>
       <div class="invite-qr">${qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true })}</div>
       <div class="row"><button class="btn primary" id="invite-share">📤 Share link</button><button class="btn" id="invite-copy">📋 Copy link</button></div>`);
     $('#invite-share').onclick = async () => {
       try {
-        if (navigator.share) await navigator.share({ title: 'Land Grab', text: `Join my Land Grab game! Room code: ${room.code}`, url: link });
+        if (navigator.share) await navigator.share({ title: t('Land Grab'), text: t(`Join my Land Grab game! Room code: ${room.code}`), url: link });
         else { await navigator.clipboard.writeText(link); toast('Link copied!'); }
       } catch { /* cancelled */ }
     };
@@ -1336,23 +1337,24 @@
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
     const x = c.getContext('2d');
+    if (I18N.lang === 'ar') x.direction = 'rtl';
     const g = x.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#24365e'); g.addColorStop(1, '#0f1724');
     x.fillStyle = g; x.fillRect(0, 0, W, H);
     const font = (w, size) => `${w} ${size}px Fredoka, Inter, sans-serif`;
     x.textAlign = 'center';
-    x.fillStyle = '#ffcc33'; x.font = font(700, 84); x.fillText('🚩 Land Grab', W / 2, 120);
+    x.fillStyle = '#ffcc33'; x.font = font(700, 84); x.fillText(t('🚩 Land Grab'), W / 2, 120);
     x.fillStyle = '#a9b6d3'; x.font = font(500, 34);
-    x.fillText(`${R.mode === 'qr' ? 'QR-flag hunt' : 'Land battle'} · ${new Date(R.endedAt || Date.now()).toLocaleDateString()}`, W / 2, 175);
+    x.fillText(t(`${R.mode === 'qr' ? 'QR-flag hunt' : 'Land battle'} · ${new Date(R.endedAt || Date.now()).toLocaleDateString()}`), W / 2, 175);
 
     // Winner
     let y = 230;
     if (R.teams) {
       const tie = R.teams[0].score === R.teams[1].score;
       x.fillStyle = tie ? '#f1f5ff' : R.teams[0].color; x.font = font(700, 76);
-      x.fillText(tie ? 'It’s a tie!' : `${R.teams[0].name} wins!`, W / 2, y + 90);
+      x.fillText(t(tie ? 'It’s a tie!' : `${R.teams[0].name} wins!`), W / 2, y + 90);
       x.font = font(600, 44); x.fillStyle = '#f1f5ff';
-      x.fillText(R.teams.map((t) => `${t.name.split(' ')[0]} ${t.score}`).join('   ·   '), W / 2, y + 160);
+      x.fillText(t(R.teams.map((tm) => `${tm.name.split(' ')[0]} ${tm.score}`).join('   ·   ')), W / 2, y + 160);
       y += 200;
     } else if (R.ranking[0]) {
       const w = R.ranking[0];
@@ -1361,7 +1363,7 @@
         x.save(); x.beginPath(); x.arc(W / 2, y + 120, 115, 0, Math.PI * 2); x.fillStyle = '#fff'; x.fill();
         x.lineWidth = 12; x.strokeStyle = w.color; x.stroke(); x.clip(); x.drawImage(img, W / 2 - 110, y + 20, 220, 220); x.restore();
       } catch { /* picture without avatar */ }
-      x.fillStyle = '#f1f5ff'; x.font = font(700, 70); x.fillText(`👑 ${w.username} wins!`, W / 2, y + 320);
+      x.fillStyle = '#f1f5ff'; x.font = font(700, 70); x.fillText(t(`👑 ${w.username} wins!`), W / 2, y + 320);
       y += 350;
     }
 
@@ -1399,7 +1401,7 @@
       x.textAlign = 'right'; x.fillText(String(r.score), W - 90, y + i * 64 + 36); x.textAlign = 'left';
     });
     x.textAlign = 'center'; x.fillStyle = '#a9b6d3'; x.font = font(500, 32);
-    x.fillText(`Play free at ${location.host}`, W / 2, H - 50);
+    x.fillText(t(`Play free at ${location.host}`), W / 2, H - 50);
     return new Promise((res) => c.toBlob(res, 'image/png'));
   }
 
@@ -1410,7 +1412,7 @@
       const blob = await makeRecap();
       const file = new File([blob], `land-grab-${room.code}.png`, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Land Grab', text: 'Our Land Grab game! 🚩' }).catch(() => {});
+        await navigator.share({ files: [file], title: t('Land Grab'), text: t('Our Land Grab game! 🚩') }).catch(() => {});
       } else {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -1847,12 +1849,12 @@
     const ua = navigator.userAgent;
     const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const steps = ios
-      ? `<ol><li>Tap the <b>Share</b> button <span class="big-icon">⬆️</span> (${/CriOS/.test(ua) ? 'in Chrome it’s at the top right, next to the address bar' : 'at the bottom of Safari, or the top on iPad'}).</li>
-           <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
-           <li>Tap <b>Add</b>. Land Grab now has its own icon!</li></ol>
+      ? `<ol><li>Tap the Share button ⬆️ (${/CriOS/.test(ua) ? 'in Chrome it’s at the top right, next to the address bar' : 'at the bottom of Safari, or the top on iPad'}).</li>
+           <li>Scroll down and tap Add to Home Screen.</li>
+           <li>Tap Add. Land Grab now has its own icon!</li></ol>
          <p class="muted small-note">The first time you open the app, sign in once more — it keeps its own login.</p>`
-      : `<ol><li>Open your browser’s menu <span class="big-icon">⋮</span> (top right).</li>
-           <li>Tap <b>Install app</b> or <b>Add to Home screen</b>.</li>
+      : `<ol><li>Open your browser’s menu ⋮ (top right).</li>
+           <li>Tap Install app or Add to Home screen.</li>
            <li>Confirm. Land Grab now has its own icon!</li></ol>`;
     $('#install-steps').innerHTML = steps;
     $('#install-help').classList.remove('hidden');

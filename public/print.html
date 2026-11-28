@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Land Grab Flags</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚩</text></svg>">
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Fredoka:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; background: #eef1f6; color: #111827; font: 15px/1.4 Inter, system-ui, sans-serif; }
@@ -22,6 +22,9 @@
     .card .code { margin-top: 10px; font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 3px; }
     .card .help { color: #6b7280; font-size: 13px; margin-top: 4px; }
     .msg { padding: 40px 16px; text-align: center; font-size: 17px; }
+    html[lang=ar] body, html[lang=ar] button { font-family: Cairo, Inter, sans-serif; }
+    html[lang=ar] .bar h1, html[lang=ar] .card .top, html[lang=ar] .card .name { font-family: Cairo, Fredoka, sans-serif; }
+    .card .code { direction: ltr; }
     @media print {
       body { background: #fff; }
       .bar { display: none; }
@@ -37,6 +40,7 @@
     <p>Print these, cut them out and hide them around your play area. Each one is a flag to capture!</p>
   </div>
   <div id="out" class="msg">Loading…</div>
+  <script src="i18n.js"></script>
   <script src="/vendor/qrcode/qrcode.js"></script>
   <script src="print.js"></script>
 </body>

@@ -367,3 +367,33 @@ body.watching .player .pname, body.watching .player .pscore { font-size: 18px; }
   body.watching:not(.qr-mode) .sheet { left: auto; right: 16px; top: 80px; bottom: 16px; width: 400px; max-height: none; }
 }
 @media (min-width: 820px) { body.watching:not(.qr-mode) #map { right: 432px; } }
+
+/* ---------- language */
+.lang-btn { position: absolute; top: 14px; inset-inline-end: 14px; background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font: 600 14px Cairo, Inter, sans-serif; cursor: pointer; }
+.auth-card { position: relative; }
+.lang-btn-inline { font-family: Cairo, Inter, sans-serif; }
+html[lang=ar] body, html[lang=ar] .btn, html[lang=ar] input, html[lang=ar] select, html[lang=ar] .tab, html[lang=ar] .opt,
+html[lang=ar] .code-chip, html[lang=ar] .team-pick, html[lang=ar] .linklike { font-family: Cairo, Inter, sans-serif; }
+html[lang=ar] h2, html[lang=ar] h3, html[lang=ar] .logo, html[lang=ar] .phase-title, html[lang=ar] .hello, html[lang=ar] .btn.big,
+html[lang=ar] .p3d-title, html[lang=ar] .scan-result b, html[lang=ar] .flag-title, html[lang=ar] .pscore, html[lang=ar] .timer,
+html[lang=ar] .level, html[lang=ar] .ch-side, html[lang=ar] .lr-side, html[lang=ar] .team-scores b, html[lang=ar] .countdown { font-family: Cairo, Fredoka, sans-serif; }
+/* things that must stay left-to-right */
+html[dir=rtl] #map, html[dir=rtl] .leaflet-container, html[dir=rtl] #join-code, html[dir=rtl] .code-chip b,
+html[dir=rtl] .big-code, html[dir=rtl] #type-code-input, html[dir=rtl] #auth-user, html[dir=rtl] #auth-pass, html[dir=rtl] #name-input { direction: ltr; }
+html[dir=rtl] .player { border-left: 0; border-right: 5px solid var(--c); }
+html[dir=rtl] .results-card li { border-left: 0; border-right: 5px solid var(--c); }
+html[dir=rtl] .results-card ol, html[dir=rtl] .how ol, html[dir=rtl] .install-card ol { text-align: right; }
+html[dir=rtl] .how ol { padding-left: 0; padding-right: 20px; }
+html[dir=rtl] .install-card ol { padding-left: 0; padding-right: 22px; }
+html[dir=rtl] .results-card li span:last-child { margin-left: 0; margin-right: auto; }
+html[dir=rtl] .chat-msg.mine { align-self: flex-start; }
+html[dir=rtl] .chat-msg:not(.mine) { align-self: flex-end; }
+@media (min-width: 820px) {
+  html[dir=rtl] .sheet { left: auto; right: 16px; }
+  html[dir=rtl] body.watching:not(.qr-mode) .sheet { right: auto; left: 16px; }
+  html[dir=rtl] body.watching:not(.qr-mode) #map { right: 0; left: 432px; }
+  html[dir=rtl] body.qr-mode .sheet { left: 50%; right: auto; }
+}
+html[dir=rtl] .map-buttons { right: auto; left: 12px; }
+html[dir=rtl] .dpad { left: auto; right: 16px; }
+html[dir=rtl] .timer { margin-left: 0; margin-right: auto; }

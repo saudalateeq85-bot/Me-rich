@@ -23,7 +23,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Land Grab">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
@@ -33,6 +33,7 @@
   <!-- LOGIN -->
   <section id="screen-auth" class="screen">
     <div class="auth-card card">
+      <button class="lang-btn" type="button" data-lang-toggle>العربية</button>
       <div class="logo">🚩 Land Grab</div>
       <p class="tagline">Run around in real life. Take the land. Steal your friends’ turf.</p>
       <div id="google-box" class="hidden">
@@ -40,7 +41,7 @@
           <svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
           Sign in with Google
         </button>
-        <p class="muted center small-note">Your player name, avatar and wins are saved to your account. By signing in you agree to the <a href="/privacy.html">privacy &amp; safety rules</a>.</p>
+        <p class="muted center small-note" data-i18n-html="signinNote">Your player name, avatar and wins are saved to your account. By signing in you agree to the <a href="/privacy.html">privacy &amp; safety rules</a>.</p>
         <p id="google-error" class="error center"></p>
       </div>
       <div id="google-loading" class="muted center hidden">Loading…</div>
@@ -79,7 +80,8 @@
   <section id="screen-home" class="screen hidden">
     <header class="topbar">
       <div class="logo small">🚩 Land Grab</div>
-      <button class="btn ghost" id="logout-btn">Log out</button>
+      <div class="row" style="flex:none;gap:8px"><button class="btn ghost lang-btn-inline notranslate" type="button" data-lang-toggle>العربية</button>
+      <button class="btn ghost" id="logout-btn">Log out</button></div>
     </header>
     <div class="home-grid">
       <div class="card avatar-card">
@@ -108,14 +110,14 @@
         <div class="how">
           <h3>How to play</h3>
           <ol>
-            <li><b>Host</b> highlights the play area on the map.</li>
-            <li>Everyone taps the map to pick their <b>starting land</b>.</li>
-            <li>Run outside your land in real life — your phone’s GPS draws your <b>trail</b>.</li>
-            <li>Run back into your land — everything inside the loop becomes yours, even your friends’ land!</li>
-            <li>Step on someone’s trail to <b>cut</b> it. ✂️</li>
-            <li>Most land when the timer ends wins.</li>
+            <li data-i18n-html="howto1"><b>Host</b> highlights the play area on the map.</li>
+            <li data-i18n-html="howto2">Everyone taps the map to pick their <b>starting land</b>.</li>
+            <li data-i18n-html="howto3">Run outside your land in real life — your phone’s GPS draws your <b>trail</b>.</li>
+            <li data-i18n-html="howto4">Run back into your land — everything inside the loop becomes yours, even your friends’ land!</li>
+            <li data-i18n-html="howto5">Step on someone’s trail to <b>cut</b> it. ✂️</li>
+            <li data-i18n-html="howto6">Most land when the timer ends wins.</li>
           </ol>
-          <p class="muted small-note">No GPS (like a Wi-Fi iPad)? Choose <b>📷 QR-code flags</b> when hosting.</p>
+          <p class="muted small-note" data-i18n-html="nogps">No GPS (like a Wi-Fi iPad)? Choose <b>📷 QR-code flags</b> when hosting.</p>
         </div>
       </div>
     </div>
@@ -163,7 +165,7 @@
     </div>
     <div class="chat hidden" id="chat">
       <div class="chat-head"><b>💬 Room chat</b><button class="btn round" id="chat-close" title="Close">✕</button></div>
-      <div class="chat-list" id="chat-list"></div>
+      <div class="chat-list notranslate" id="chat-list"></div>
       <div class="reactions" id="reactions"></div>
       <form class="chat-form" id="chat-form"><input id="chat-input" maxlength="120" placeholder="Say something nice…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>
       <p class="muted small-note" id="chat-off" style="margin:0 12px 12px">The host turned chat off. You can still send reactions.</p>
@@ -199,6 +201,7 @@
 
   <div id="toasts"></div>
 
+  <script src="i18n.js"></script>
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="realtime.js"></script>
   <script src="google-auth.js"></script>

@@ -34,6 +34,7 @@ A real-life running game for you and your friends. The host draws the play area 
 - **📅 Daily challenges:** three a day (the same for everyone), each worth bonus XP.
 - **📺 Watch mode:** tap **👀 Watch** with a room code to follow a game on a big screen without playing or sharing location.
 - **🎉 Game feel:** a 3‑2‑1‑GO countdown, confetti for winners, and vibration on captures and steals (on phones that support it).
+- **🇸🇦 Arabic:** the full game in Arabic with a right-to-left layout and the Cairo font. Switch with the العربية / English button on the sign-in and home screens; Arabic is chosen automatically on Arabic phones. Translations live in `public/i18n.js`, and there's an Arabic privacy page.
 - **📣 Sharing:** link previews for WhatsApp, Instagram and similar apps; an invite QR code and link (tap the room code); and a recap picture after each game.
 
 ## 📷 QR-code flag mode (no GPS needed)
