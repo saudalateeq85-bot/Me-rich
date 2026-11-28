@@ -740,8 +740,9 @@
       if (isHost) {
         html = `
           <p class="phase-title">👑 Make the play area</p>
-          <p class="phase-sub">Go to the place you want to play, press <b>Record</b> and run around its edge. Your phone films it and maps the path. Or just tap corners on the map.</p>
-          <button class="btn danger big" id="rec-start" style="margin-bottom:12px">🔴 Record the area</button>
+          <p class="phase-sub">Go to the place you want to play, press <b>Walk to draw</b> and walk or run around its edge — your path draws the map. Or tap corners on the map.</p>
+          <button class="btn primary big" id="rec-start" style="margin-bottom:8px">🚶 Walk to draw the map</button>
+          <label class="toggle"><input type="checkbox" id="rec-film"> 📹 Also film a video while walking</label>
           <form id="search-form" class="join-row" style="margin-bottom:10px"><input id="search-q" placeholder="Search a place…" style="letter-spacing:0;text-align:left;font-weight:500;text-transform:none"><button class="btn" type="submit">🔍</button></form>
           <div class="setting">
             <label>Land size<select id="cell-size">${opt([10, 15, 20, 30, 50, 100], 20, (v) => v + ' m squares')}</select></label>
@@ -812,7 +813,7 @@
       if (draftPts.length < 3) { $('#panel-error').textContent = 'Record the area or tap at least 3 corners first'; return; }
       previewAndConfirm();
     });
-    on('rec-start', startRecording);
+    on('rec-start', () => startRecording({ camera: !!($('#rec-film') || {}).checked }));
     on('view-3d', open3dView);
     on('view-video', openVideo);
     const sf = $('#search-form');
@@ -877,15 +878,19 @@
     } catch { /* not supported */ }
   }
 
-  async function startRecording() {
+  const REC_MAX_ACC = 50; // metres; rougher readings are skipped
+
+  async function startRecording({ camera = false } = {}) {
     if (rec) return;
-    if (!navigator.geolocation) return toast('This device has no GPS');
-    rec = { pts: [], chunks: [], startedAt: Date.now(), dist: 0, acc: null, shape: null };
+    if (!navigator.geolocation) return toast('This device can’t share its location');
+    rec = { pts: [], chunks: [], startedAt: Date.now(), dist: 0, acc: null, shape: null, bestAcc: Infinity, readings: 0 };
     $('#rec').classList.remove('hidden');
     $('#sheet').classList.add('hidden');
+    $('#rec-label').textContent = camera ? 'REC' : 'DRAWING';
+    $('#rec-stop').textContent = '⏹ Finish map';
     const vid = $('#rec-video');
-    vid.classList.remove('hidden');
-    try {
+    vid.classList.toggle('hidden', !camera);
+    if (camera) try {
       rec.stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
       });
@@ -909,7 +914,7 @@
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
-    if (gpsPos) addRecPoint(gpsPos, gpsAcc || 10);
+    if (gpsPos && gpsAcc != null) addRecPoint(gpsPos, gpsAcc);
     rec.timer = setInterval(updateRecUi, 500);
     keepAwake(true);
     updateRecUi();
@@ -918,7 +923,9 @@
   function addRecPoint(pt, acc) {
     if (!rec) return;
     rec.acc = acc;
-    if (acc > 35) return; // too fuzzy to trust
+    rec.readings++;
+    rec.bestAcc = Math.min(rec.bestAcc, acc);
+    if (acc > REC_MAX_ACC) { rec.rough = (rec.rough || 0) + 1; updateRecUi(); return; } // too fuzzy to trust
     const last = rec.pts[rec.pts.length - 1];
     if (last) {
       const d = Maps.distance(last, pt);
@@ -927,7 +934,7 @@
     }
     rec.pts.push(pt);
     if (rec.shape) rec.shape.remove();
-    rec.shape = rec.pts.length >= 3 ? map.addPolygon([rec.pts], { color: '#ff5d6c', weight: 4, fillColor: '#ff5d6c', fillOpacity: 0.15 }) : null;
+    rec.shape = rec.pts.length >= 2 ? map.addPolygon([rec.pts], { color: '#ffcc33', weight: 5, fillColor: '#ffcc33', fillOpacity: 0.15 }) : null;
     if (!map.contains(pt, 0.15)) map.setView(pt, Math.max(map.getZoom(), 17));
     updateRecUi();
   }
@@ -937,13 +944,20 @@
     const s = Math.floor((Date.now() - rec.startedAt) / 1000);
     $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     $('#rec-dist').textContent = rec.dist > 1000 ? (rec.dist / 1000).toFixed(2) + ' km' : Math.round(rec.dist) + ' m';
-    $('#rec-gps').textContent = rec.acc == null ? 'finding GPS…' : `GPS ±${Math.round(rec.acc)} m`;
-    let tip = 'Run around the edge of your play area.';
+    $('#rec-gps').textContent = rec.acc == null ? 'finding location…' : `GPS ±${Math.round(rec.acc)} m`;
+    let tip = 'Walk around the edge of your play area — your path draws the map.';
+    const waited = Date.now() - rec.startedAt;
     if (rec.pts.length > 2 && rec.dist > 60) {
       const back = Maps.distance(rec.pts[rec.pts.length - 1], rec.pts[0]);
-      tip = back < 20 ? '✅ You’re back at the start — tap Stop!' : `Keep going… ${Math.round(back)} m back to where you started.`;
-    } else if (rec.acc != null && rec.acc > 35) {
-      tip = 'Waiting for a stronger GPS signal — step into the open.';
+      tip = back < 20 ? '✅ You’re back at the start — tap Finish map!' : `Keep going… ${Math.round(back)} m back to where you started.`;
+    } else if (rec.acc == null && waited > 15000) {
+      tip = '⚠️ No location yet. Check that location is allowed for this browser.';
+    } else if (rec.acc != null && rec.acc > REC_MAX_ACC) {
+      tip = waited > 20000 && (rec.rough || 0) > rec.readings / 2
+        ? `⚠️ This device’s location is too rough (±${Math.round(rec.acc)} m). iPads without a SIM and laptops have no GPS — use a phone.`
+        : 'Waiting for a stronger GPS signal — step into the open.';
+    } else if (rec.pts.length) {
+      tip = `Drawing… ${rec.pts.length} points so far. Keep walking along the edge.`;
     }
     $('#rec-tip').textContent = tip;
   }
@@ -968,7 +982,12 @@
     if (!keep) return;
 
     if (r.pts.length < 3 || r.dist < 30) {
-      toast('That recording was too short — run all the way around the area.');
+      const mostlyRough = (r.rough || 0) > r.readings / 2;
+      const why = r.readings && mostlyRough
+        ? `Your device’s location was too rough (around ±${Math.round(r.acc)} m), so the map couldn’t be drawn. Try with a phone outdoors, or tap corners on the map instead.`
+        : !r.readings ? 'No location came through. Allow location for this browser, then try again outdoors.'
+        : `Only ${Math.round(r.dist)} m was drawn — walk all the way around the area (at least 30 m).`;
+      toast(why, 8000);
       return;
     }
     const gap = Maps.distance(r.pts[r.pts.length - 1], r.pts[0]);
