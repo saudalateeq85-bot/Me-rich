@@ -15,6 +15,8 @@ const copies = [
   ['node_modules/maplibre-gl/dist/maplibre-gl.css', 'maplibre/maplibre-gl.css'],
   ['node_modules/@supabase/supabase-js/dist/umd/supabase.js', 'supabase/supabase.js'],
   ['node_modules/socket.io/client-dist/socket.io.min.js', 'socket.io/socket.io.min.js'],
+  ['node_modules/jsqr/dist/jsQR.js', 'jsqr/jsQR.js'],
+  ['node_modules/qrcode-generator/dist/qrcode.js', 'qrcode/qrcode.js'],
 ];
 
 fs.rmSync(out, { recursive: true, force: true });

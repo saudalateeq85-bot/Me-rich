@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Land Grab Flags</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚩</text></svg>">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eef1f6; color: #111827; font: 15px/1.4 Inter, system-ui, sans-serif; }
+    .bar { position: sticky; top: 0; background: #0f1724; color: #fff; padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; z-index: 2; }
+    .bar h1 { font: 700 20px Fredoka, sans-serif; margin: 0; flex: 1; min-width: 200px; color: #ffcc33; }
+    .bar p { margin: 0; width: 100%; color: #cbd5e1; font-size: 14px; }
+    button { font: 600 16px Inter, sans-serif; border: 0; border-radius: 12px; padding: 12px 18px; background: #ffcc33; color: #2a2000; cursor: pointer; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; padding: 16px; max-width: 1000px; margin: 0 auto; }
+    .card { background: #fff; border: 3px dashed #9ca3af; border-radius: 18px; padding: 18px; text-align: center; break-inside: avoid; page-break-inside: avoid; }
+    .card .top { font: 700 14px Fredoka, sans-serif; color: #e63946; letter-spacing: 1px; text-transform: uppercase; }
+    .card .num { font: 700 44px Fredoka, sans-serif; line-height: 1; margin: 6px 0 0; }
+    .card .name { font: 700 24px Fredoka, sans-serif; margin: 4px 0 10px; overflow-wrap: anywhere; }
+    .card .qr svg { width: 100%; max-width: 240px; height: auto; display: block; margin: 0 auto; }
+    .card .code { margin-top: 10px; font: 600 15px ui-monospace, Menlo, monospace; letter-spacing: 3px; }
+    .card .help { color: #6b7280; font-size: 13px; margin-top: 4px; }
+    .msg { padding: 40px 16px; text-align: center; font-size: 17px; }
+    @media print {
+      body { background: #fff; }
+      .bar { display: none; }
+      .grid { grid-template-columns: 1fr 1fr; gap: 10mm; padding: 0; }
+      .card { border-color: #6b7280; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <h1>🚩 Land Grab flags</h1>
+    <button id="print">🖨️ Print</button>
+    <p>Print these, cut them out and hide them around your play area. Each one is a flag to capture!</p>
+  </div>
+  <div id="out" class="msg">Loading…</div>
+  <script src="/vendor/qrcode/qrcode.js"></script>
+  <script src="print.js"></script>
+</body>
+</html>

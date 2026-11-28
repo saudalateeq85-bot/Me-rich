@@ -20,6 +20,18 @@ A real-life running game for you and your friends. The host draws the play area 
 
 **Test mode** is off by default. The host can turn it on so players move with on-screen arrows or the keyboard (arrow keys/WASD) instead of running. This is only for trying the game at home.
 
+## 📷 QR-code flag mode (no GPS needed)
+
+Great for kids with Wi-Fi iPads, or for playing in a yard.
+
+1. When hosting, choose **📷 QR-code flags**, pick how many flags, and tap **Make the flags**.
+2. Tap **🖨️ Print the QR codes**, name the flags if you like (for example "Big tree"), then cut them out and hide them.
+3. Start the game. Players tap **📷 Scan a flag** and point the camera at a code. They can also type the 6-letter code under it, or scan it with the iPad's own Camera app.
+4. Scanning a free flag captures it, and scanning someone else's flag steals it. A freshly captured flag is protected for 20 seconds.
+5. Whoever owns the most flags when the timer ends wins.
+
+Players need internet, but not GPS or location access: home Wi-Fi in the yard, or a phone hotspot in the park.
+
 ## Google sign-in and saved accounts (Firebase, free)
 
 With Firebase connected, players sign in with Google, and their name, avatar, wins and games are saved permanently in Firestore. This works even on hosts that wipe their files, like Render's free plan. Without it, the game falls back to username and password accounts stored on the server.

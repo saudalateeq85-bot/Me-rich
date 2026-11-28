@@ -124,6 +124,12 @@
     </div>
     <div class="overlay hidden" id="results"></div>
     <div class="overlay hidden" id="video-overlay"></div>
+    <div class="scanner hidden" id="scanner">
+      <video id="scan-video" autoplay muted playsinline></video>
+      <div class="scan-frame"></div>
+      <div class="scan-top"><button class="btn round" id="scan-close" title="Close">✕</button><p id="scan-hint"></p></div>
+      <div class="scan-result hidden" id="scan-result"><b></b><span></span></div>
+    </div>
     <div class="rec hidden" id="rec">
       <div class="rec-bar">
         <span class="rec-dot"></span> <span id="rec-label">REC</span> <b id="rec-time">0:00</b>
@@ -149,6 +155,8 @@
   <script src="avatar.js"></script>
   <script src="maps.js"></script>
   <script src="preview3d.js"></script>
+  <script src="/vendor/jsqr/jsQR.js"></script>
+  <script src="scanner.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

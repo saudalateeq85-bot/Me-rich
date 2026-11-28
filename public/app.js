@@ -79,6 +79,7 @@
       token = data.token;
       store.set('lg_token', token);
       enterHome(data.user);
+      rejoinRoom();
     } catch (err) {
       $('#auth-error').textContent = err.message;
     } finally {
@@ -161,12 +162,18 @@
   $('#name-cancel').onclick = async () => { await GoogleAuth.signOut(); logout(); };
 
   async function rejoinRoom() {
-    const code = store.get('lg_room');
+    const flag = takePendingFlag();
+    const code = flag ? flagTokenFrom(flag).slice(0, 5).toUpperCase() : store.get('lg_room');
     if (!code) return;
     try {
       await connect();
       const r = await act('join', { code });
-      if (r.error) store.del('lg_room'); else startRoom(r.room);
+      if (r.error) { store.del('lg_room'); if (flag) toast('❌ ' + r.error, 5000); return; }
+      startRoom(r.room);
+      if (flag) {
+        const res = await scanCode(flag);
+        toast(res.title + (res.detail ? ' — ' + res.detail : ''), 5000);
+      }
     } catch { store.del('lg_room'); }
   }
 
@@ -308,6 +315,7 @@
   };
 
   $('#locate-btn').onclick = () => {
+    startGps();
     const p = myPos();
     if (p) map.setView(p, Math.max(map.getZoom(), 17));
     else toast('Waiting for your location… allow location access in your browser.');
@@ -436,6 +444,14 @@
   let lastSent = { t: 0, pos: null };
 
   const myPos = () => (mode === 'sim' ? simPos : gpsPos);
+
+  let geoAllowed = false;
+  try {
+    navigator.permissions.query({ name: 'geolocation' }).then((st) => {
+      geoAllowed = st.state === 'granted';
+      st.onchange = () => { geoAllowed = st.state === 'granted'; };
+    }).catch(() => {});
+  } catch { /* older browsers */ }
 
   function startGps() {
     if (gpsWatch !== null || !navigator.geolocation) {
@@ -566,7 +582,6 @@
     show('screen-game');
     initMap();
     setTimeout(() => { map.resize(); if (area) map.fitPoints(area.polygon); }, 50);
-    startGps();
     clearInterval(timerInt);
     timerInt = setInterval(tickTimer, 500);
     clearInterval(heartbeatInt);
@@ -601,6 +616,8 @@
     mode = 'gps'; simPos = null;
     $('#dpad').classList.add('hidden');
     $('#results').classList.add('hidden');
+    document.body.classList.remove('qr-mode');
+    Scanner.close();
     clearInterval(timerInt);
     clearInterval(heartbeatInt);
     Realtime.unsubscribe();
@@ -678,15 +695,22 @@
     if (data.remaining != null) endsAt = Date.now() + data.remaining; else endsAt = 0;
     tickTimer();
 
+    // QR flag games don't use location or the map at all.
+    const qr = data.mode === 'qr';
+    document.body.classList.toggle('qr-mode', qr);
+    // Ask for location only once a GPS game needs it (or if it was already allowed).
+    if (!qr && (data.phase !== 'lobby' || geoAllowed)) startGps();
+    flagsAt = Date.now();
     keepAwake(data.phase === 'playing' || !!rec);
     if (prevPhase !== data.phase) {
-      if (data.phase === 'playing') toast('🏁 The game has started — go grab land!');
-      if (data.phase === 'claiming' && prevPhase) toast('📍 Tap the map to pick your starting land');
+      if (data.phase === 'playing') toast(qr ? '🏁 Go! Find the flags and scan them!' : '🏁 The game has started — go grab land!');
+      if (data.phase === 'claiming' && prevPhase && !qr) toast('📍 Tap the map to pick your starting land');
       if (data.phase !== 'playing' && mode === 'sim' && !data.settings.allowSim) setMode('gps');
     }
     if (mode === 'sim' && !data.settings.allowSim) setMode('gps');
 
     renderPanel();
+    renderFlagsBoard();
     renderPlayers();
     renderResults(prevPhase !== data.phase);
   }
@@ -706,11 +730,12 @@
     if (s === 0 && !tickSent) { tickSent = true; act('tick'); setTimeout(() => { tickSent = false; }, 5000); }
     el.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     el.style.color = s <= 60 ? 'var(--danger)' : '';
+    if (room.mode === 'qr') renderFlagsBoard(); // keeps the 🔒 countdowns moving
   }
 
   function renderPlayers() {
     if (!room) return;
-    const total = area ? area.count : 0;
+    const total = area ? area.count : room.mode === 'qr' ? (room.flags || []).length : 0;
     const list = [...playerMap.values()].sort((a, b) => b.score - a.score);
     const now = Date.now();
     for (const p of list) {
@@ -720,7 +745,7 @@
       <div class="player ${p.connected ? '' : 'offline'}" style="--c:${p.color}">
         <div class="pav">${Avatar.svg(p.avatar, 34)}</div>
         <div class="pname">${esc(p.username)} ${p.username === room.host ? '👑' : ''} ${p.username === me.username ? '<small>(you)</small>' : ''} ${p.connected ? '' : '<small>offline</small>'}</div>
-        ${area ? `<div class="pscore">${p.score}<span class="muted" style="font-size:12px"> · ${total ? Math.round((p.score / total) * 100) : 0}%</span></div>` : ''}
+        ${area || room.mode === 'qr' ? `<div class="pscore">${p.score}<span class="muted" style="font-size:12px"> · ${total ? Math.round((p.score / total) * 100) : 0}%</span></div>` : ''}
       </div>`).join('')}</div>`;
   }
 
@@ -728,7 +753,8 @@
 
   function renderPanel(force) {
     const isHost = room.host === me.username;
-    const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode, room.video && room.video.v, !!recordedVideo].join('|');
+    const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode, room.video && room.video.v, !!recordedVideo,
+      room.mode, (room.flags || []).map((f) => f.name).join('\u0001')].join('|');
     if (key === panelKey && !force) { updateGpsStatus(); return; }
     panelKey = key;
     const s = room.settings;
@@ -736,9 +762,17 @@
     const durationSel = `<label>Game length<select id="duration">${opt([5, 10, 15, 20, 30, 45, 60, 90, 120], s.duration, (v) => v + ' min')}</select></label>`;
     let html = '';
 
-    if (room.phase === 'lobby') {
+    const modeSwitch = isHost && room.phase === 'lobby' ? `
+      <p class="muted small-note" style="margin:0 0 6px">How do you want to play?</p>
+      <div class="mode-switch">
+        <button class="btn ${room.mode !== 'qr' ? 'primary' : ''}" id="pick-gps">🏃 Run with GPS</button>
+        <button class="btn ${room.mode === 'qr' ? 'primary' : ''}" id="pick-qr">📷 QR-code flags</button>
+      </div>` : '';
+    if (room.mode === 'qr') {
+      html = modeSwitch + qrPanel(isHost, host, durationSel);
+    } else if (room.phase === 'lobby') {
       if (isHost) {
-        html = `
+        html = modeSwitch + `
           <p class="phase-title">👑 Make the play area</p>
           <p class="phase-sub">Go to the place you want to play, press <b>Walk to draw</b> and walk or run around its edge — your path draws the map. Or tap corners on the map.</p>
           <button class="btn primary big" id="rec-start" style="margin-bottom:8px">🚶 Walk to draw the map</button>
@@ -793,9 +827,102 @@
     }
     $('#phase-panel').innerHTML = html;
     bindPanel();
+    renderFlagsBoard();
     updateGpsStatus();
     drawDraft();
   }
+
+  // ------------------------------------------------------------ QR-code flag mode
+  function qrPanel(isHost, host, durationSel) {
+    const flags = room.flags || [];
+    if (room.phase === 'lobby') {
+      if (!isHost) return `<p class="phase-title">⏳ Waiting for ${host}</p>
+        <p class="phase-sub">${host} is setting up QR-code flags. Share the room code with more friends!</p>`;
+      return `<p class="phase-title">📷 QR-code flags</p>
+        <p class="phase-sub">Print one QR code per flag and hide them around the yard or park. Players run to them and scan them with the game to capture — and steal — flags. Works on any iPad or phone, no GPS needed.</p>
+        <div class="setting">
+          <label>How many flags<select id="flag-count">${opt([4, 6, 8, 10, 12, 15, 20, 25, 30], 8, (v) => v + ' flags')}</select></label>
+          ${durationSel}
+        </div>
+        <button class="btn primary big" id="make-flags">🚩 Make the flags</button>
+        <p class="error" id="panel-error"></p>`;
+    }
+    if (room.phase === 'claiming') {
+      if (!isHost) return `<p class="phase-title">🙈 Get ready!</p>
+        <p class="phase-sub">${host} is hiding ${flags.length} flags. When the game starts, find them and tap <b>📷 Scan a flag</b>. Scan a friend’s flag to steal it!</p>
+        <div id="flags-board"></div>`;
+      return `<p class="phase-title">🖨️ Print &amp; hide the flags</p>
+        <p class="phase-sub">Print the QR codes, cut them out and hide them around your play area. Give each flag a fun name if you like (like “Big tree”).</p>
+        <button class="btn primary big" id="print-flags">🖨️ Print the QR codes</button>
+        <div class="flag-names">${flags.map((f) => `<label class="flag-rename"><span>#${f.id}</span><input data-flag="${f.id}" value="${esc(f.name)}" maxlength="24"></label>`).join('')}</div>
+        <div class="setting">${durationSel}</div>
+        <div class="row"><button class="btn" id="back-lobby">◀ Change setup</button><button class="btn primary" id="start-game">Start game ▶</button></div>`;
+    }
+    if (room.phase === 'playing') {
+      return `<p class="phase-title">🚩 Find &amp; scan the flags!</p>
+        <button class="btn primary big scan-btn" id="scan-open">📷 Scan a flag</button>
+        <form id="type-code" class="join-row" style="margin-top:8px">
+          <input id="type-code-input" placeholder="or type a code" maxlength="6" autocomplete="off" autocapitalize="characters">
+          <button class="btn" type="submit">OK</button>
+        </form>
+        <div id="flags-board"></div>
+        ${isHost ? '<button class="btn danger small" id="end-game" style="margin-top:12px">End game now</button>' : ''}`;
+    }
+    return `<p class="phase-title">🏁 Game over</p>
+      <button class="btn" id="show-results" style="width:100%;margin-bottom:8px">Show results</button>
+      ${isHost ? `<div class="row"><button class="btn primary" id="again">Play again</button><button class="btn" id="new-area">New setup</button></div>`
+               : `<p class="muted">Waiting for ${host} to start another round…</p>`}
+      <div id="flags-board"></div>`;
+  }
+
+  let flagsAt = 0; // when we last got the flags (for 🔒 countdowns)
+  function renderFlagsBoard() {
+    const el = $('#flags-board');
+    if (!el || !room || room.mode !== 'qr') return;
+    const now = Date.now();
+    el.innerHTML = `<div class="flags">${(room.flags || []).map((f) => {
+      const p = f.owner && playerMap.get(f.owner);
+      const left = f.owner ? Math.ceil((flagsAt + f.lockedFor - now) / 1000) : 0;
+      return `<div class="flag ${f.owner ? 'owned' : ''}" style="--c:${p ? p.color : '#3a4a6b'}">
+        <div class="flag-top"><span>#${f.id}</span>${left > 0 ? `<span>🔒 ${left}s</span>` : ''}</div>
+        <div class="flag-title">${esc(f.name)}</div>
+        <div class="flag-owner">${f.owner ? `${p ? `<span class="mini-av">${Avatar.svg(p.avatar, 22)}</span>` : ''}${esc(f.owner)}` : '🏳️ Free'}</div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+
+  // Accepts the QR text (a link with ?flag=ROOM-SECRET) or a typed 6-letter code.
+  function flagTokenFrom(text) {
+    const t = String(text || '').trim();
+    try { const f = new URL(t).searchParams.get('flag'); if (f) return f; } catch { /* not a link */ }
+    return t;
+  }
+
+  async function scanCode(text) {
+    const r = await act('scan', { token: flagTokenFrom(text) });
+    if (r.error) return { ok: false, title: '❌ ' + r.error };
+    const sc = r.scan || {};
+    switch (sc.status) {
+      case 'captured': return { ok: true, title: `🚩 You captured ${sc.name}!` };
+      case 'stolen': return { ok: true, title: `⚔️ You stole ${sc.name}!`, detail: `from ${sc.from}` };
+      case 'mine': return { ok: false, title: `✅ ${sc.name} is already yours`, detail: 'Go find another flag!' };
+      case 'locked': return { ok: false, title: `🔒 ${sc.name} is protected`, detail: `${sc.owner} just took it — try again in ${sc.seconds}s` };
+      default: return { ok: false, title: 'Hmm, try again' };
+    }
+  }
+
+  // A flag scanned with the iPad's own Camera app opens the site with ?flag=…
+  function takePendingFlag() {
+    let f = null;
+    try { f = sessionStorage.getItem('lg_flag'); sessionStorage.removeItem('lg_flag'); } catch { /* ignore */ }
+    return f;
+  }
+  (function rememberFlagFromUrl() {
+    const f = new URLSearchParams(location.search).get('flag');
+    if (!f) return;
+    try { sessionStorage.setItem('lg_flag', f); } catch { /* ignore */ }
+    history.replaceState(null, '', location.pathname);
+  })();
 
   function bindPanel() {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
@@ -831,6 +958,29 @@
     on('mode-gps', () => setMode('gps'));
     on('mode-sim', () => setMode('sim'));
     on('show-results', () => renderResults(true));
+
+    // QR flag mode
+    const pickMode = async (m) => { const r = await act('mode', { mode: m }); if (r.error) toast(r.error); };
+    on('pick-gps', () => pickMode('gps'));
+    on('pick-qr', () => pickMode('qr'));
+    on('make-flags', async () => {
+      const r = await act('flags', { count: Number($('#flag-count').value) });
+      if (r.error) $('#panel-error').textContent = r.error;
+    });
+    on('print-flags', () => window.open('/print.html?room=' + encodeURIComponent(room.code), '_blank'));
+    document.querySelectorAll('[data-flag]').forEach((inp) => {
+      inp.onchange = async () => { const r = await act('renameFlag', { id: Number(inp.dataset.flag), name: inp.value }); if (r.error) toast(r.error); };
+    });
+    on('scan-open', () => Scanner.open(scanCode));
+    const tc = $('#type-code');
+    if (tc) tc.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = $('#type-code-input').value.trim();
+      if (!v) return;
+      const res = await scanCode(v);
+      toast(res.title + (res.detail ? ' — ' + res.detail : ''), 4000);
+      if (res.ok) $('#type-code-input').value = '';
+    };
   }
 
   function renderResults(open) {
@@ -853,7 +1003,7 @@
       <div class="crown">👑</div>
       ${w ? `<div class="winner-av" style="--c:${w.color}">${Avatar.svg(w.avatar, 104)}</div>
       <h2>${esc(w.username)} wins!</h2>
-      <p class="muted">${w.score} cells · ${total ? Math.round((w.score / total) * 100) : 0}% of the map</p>` : ''}
+      <p class="muted">${room.mode === 'qr' ? `${w.score} of ${total} flags` : `${w.score} cells · ${total ? Math.round((w.score / total) * 100) : 0}% of the map`}</p>` : ''}
       <ol>${ranking.map((r, i) => `<li style="--c:${r.color}"><span>${medal[i] || i + 1 + '.'}</span><span>${esc(r.username)}</span><span>${r.score}</span></li>`).join('')}</ol>
       <button class="btn primary big" id="close-results">See the map</button>
     </div>`;
