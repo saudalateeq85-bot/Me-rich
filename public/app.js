@@ -182,7 +182,8 @@
   function enterHome(user) {
     me = user;
     draft = { ...user.avatar };
-    $('#hello').innerHTML = `Hi, ${esc(user.username)}! <span class="muted" style="font-size:14px">🏆 ${user.wins} wins · ${user.games} games</span>`;
+    $('#hello').innerHTML = `Hi, ${esc(user.username)}! <span class="muted" style="font-size:14px">🏆 ${user.wins} wins · ${user.games} games</span>`
+      + (user.totals && user.totals.distance ? ` <span class="muted" style="font-size:14px">🏃 ${fmtDist(user.totals.distance)}</span>` : '');
     renderProfile();
     renderAvatarEditor();
     $('#delete-account').classList.toggle('hidden', !googleMode);
@@ -768,15 +769,18 @@
     flagsAt = Date.now();
     keepAwake(data.phase === 'playing' || !!rec);
     renderPowerups();
+    renderZone();
+    document.body.classList.toggle('paused', data.phase === 'paused');
+    $('#paused-banner').classList.toggle('hidden', data.phase !== 'paused');
     if (prevPhase && prevPhase !== data.phase) {
-      if (data.phase === 'playing') countdown();
+      if (data.phase === 'playing') countdown(); // also on resume: 3·2·1·GO
       if (data.phase === 'ended' && data.results) {
         const mine = data.results.ranking.find((r) => r.username === me.username);
         Sounds.play(mine && mine.won ? 'win' : 'end');
       }
     }
     if (prevPhase !== data.phase) {
-      if (data.phase === 'playing') toast(qr ? '🏁 Go! Find the flags and scan them!' : '🏁 The game has started — go grab land!');
+      if (data.phase === 'playing' && prevPhase !== 'paused') toast(qr ? '🏁 Go! Find the flags and scan them!' : '🏁 The game has started — go grab land!');
       if (data.phase === 'claiming' && prevPhase && !qr) toast('📍 Tap the map to pick your starting land');
       if (data.phase !== 'playing' && mode === 'sim' && !data.settings.allowSim) setMode('gps');
     }
@@ -803,6 +807,32 @@
     setTimeout(() => el.remove(), steps.length * 800 + 400);
   }
 
+  // 👑 Crown zone: a glowing 3×3 area; stand in it for 10 s to win it.
+  let zoneShape = null, zoneMark = null, zoneKey = '', zoneAt = 0;
+  function renderZone() {
+    if (!map) return;
+    const z = room && room.phase === 'playing' && area && room.mode !== 'qr' ? room.zone : null;
+    const key = z ? z.center + ':' + z.cells.join(',') : '';
+    if (key !== zoneKey) {
+      zoneKey = key;
+      if (zoneShape) { zoneShape.remove(); zoneShape = null; }
+      if (zoneMark) { zoneMark.remove(); zoneMark = null; }
+      if (z) {
+        zoneAt = Date.now();
+        let s = 90, w = 180, n = -90, e = -180;
+        for (const i of z.cells) { const [[a1, b1], [a2, b2]] = cellBounds(i); s = Math.min(s, a1); w = Math.min(w, b1); n = Math.max(n, a2); e = Math.max(e, b2); }
+        zoneShape = map.addPolygon([[[s, w], [n, w], [n, e], [s, e]]], { color: '#ffd60a', weight: 4, fillColor: '#ffd60a', fillOpacity: 0.28 });
+        zoneMark = map.addMarker(cellCenter(z.center), '<div></div>', 800);
+      }
+    }
+    if (!z || !zoneMark) return;
+    if (zoneAt && room._zoneLeft !== z.leftMs) { room._zoneLeft = z.leftMs; zoneAt = Date.now(); }
+    const left = Math.max(0, Math.ceil((z.leftMs - (Date.now() - zoneAt)) / 1000));
+    const mine = Math.min(z.holdMs, (z.progress && z.progress[me.username]) || 0);
+    const html = `<div class="zone-mark"><span class="zone-crown">👑</span><span class="zone-time">${left}s</span>${mine ? `<span class="zone-you">You: ${Math.floor(mine / 1000)}/${z.holdMs / 1000} s</span>` : ''}</div>`;
+    if (html !== zoneMark.lastHtml) { zoneMark.lastHtml = html; zoneMark.setHtml(html); }
+  }
+
   // Power-up boxes on the map (GPS games).
   const puMarkers = new Map();
   function renderPowerups() {
@@ -825,7 +855,20 @@
 
   function tickTimer() {
     const el = $('#timer');
+    if (room && room.phase === 'paused') {
+      const s = Math.round((room.remaining || 0) / 1000);
+      el.textContent = `⏸ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      el.style.color = '';
+      return;
+    }
     if (!room || room.phase !== 'playing' || !endsAt) { el.textContent = ''; return; }
+    // Standing in the crown zone: keep telling the server, so it can count the seconds.
+    const here = myPos();
+    if (room.zone && here && !watching && area) {
+      const cell = cellAt(here[0], here[1]);
+      if (room.zone.cells.includes(cell) && Date.now() - lastMove.t > 2500) { lastMove = { cell, t: Date.now() }; sendMove(here); }
+    }
+    if (room.zone) renderZone();
     const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
     if (s === 0 && !tickSent) { tickSent = true; act('tick'); setTimeout(() => { tickSent = false; }, 5000); }
     if (s > 0 && s <= 10 && s !== lastBeep) { lastBeep = s; Sounds.play('tick'); }
@@ -853,11 +896,21 @@
 
   const opt = (vals, cur, fmt) => vals.map((v) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${fmt(v)}</option>`).join('');
 
+  const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
+
+  function pausedPanel(isHost) {
+    return `<p class="phase-title">⏸️ Game paused</p>
+      <p class="phase-sub">The timer is stopped. Nobody can capture land or flags until the game is back on.</p>
+      ${isHost ? `<div class="row"><button class="btn primary big" id="resume-game">▶️ Resume</button></div>
+        <button class="btn danger small" id="end-game" style="margin-top:10px">End game now</button>`
+               : `<p class="muted">Waiting for the host to resume…</p>`}`;
+  }
+
   function renderPanel(force) {
     const isHost = room.host === me.username;
     const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode, room.video && room.video.v, !!recordedVideo,
       room.mode, (room.flags || []).map((f) => f.name).join('\u0001'),
-      room.players.map((p) => p.username + ':' + (p.team || '')).join(','), watching].join('|');
+      room.players.map((p) => p.username + ':' + (p.team || '')).join(','), watching, (me.areas || []).length].join('|');
     if (key === panelKey && !force) { updateGpsStatus(); return; }
     panelKey = key;
     const s = room.settings;
@@ -873,6 +926,8 @@
       </div>` : '';
     if (watching) {
       html = tvPanel();
+    } else if (room.phase === 'paused') {
+      html = pausedPanel(isHost);
     } else if (room.mode === 'qr') {
       html = modeSwitch + qrPanel(isHost, host, durationSel);
     } else if (room.phase === 'lobby') {
@@ -882,6 +937,7 @@
           <p class="phase-sub">Go to the place you want to play, press Walk to draw and walk or run around its edge — your path draws the map. Or tap corners on the map.</p>
           <button class="btn primary big" id="rec-start" style="margin-bottom:8px">🚶 Walk to draw the map</button>
           <label class="toggle"><input type="checkbox" id="rec-film"> 📹 Also film a video while walking</label>
+          ${savedAreasBox()}
           <form id="search-form" class="join-row" style="margin-bottom:10px"><input id="search-q" placeholder="Search a place…" style="letter-spacing:0;text-align:left;font-weight:500;text-transform:none"><button class="btn" type="submit">🔍</button></form>
           <div class="setting">
             <label>Land size<select id="cell-size">${opt([10, 15, 20, 30, 50, 100], 20, (v) => v + ' m squares')}</select></label>
@@ -907,6 +963,7 @@
         html += `<div class="setting">${durationSel}</div>
           <label class="toggle"><input type="checkbox" id="allow-sim" ${s.allowSim ? 'checked' : ''}> Allow test mode</label>
           <div class="row"><button class="btn" id="back-lobby">◀ Change area</button><button class="btn primary" id="start-game">Start game ▶</button></div>
+          <button class="btn small" id="save-area" style="width:100%;margin-top:8px">⭐ Save this area</button>
           <p class="muted" style="font-size:13px">Players who don’t pick get a random spot.</p>`;
       } else {
         html += `<p class="muted">Waiting for ${host} to start the game…</p>`;
@@ -918,7 +975,7 @@
             <button class="btn ${mode === 'gps' ? 'primary' : ''}" id="mode-gps">🏃 Run (GPS)</button>
             <button class="btn ${mode === 'sim' ? 'primary' : ''}" id="mode-sim">🎮 Test mode</button></div>` : ''}
         <div class="gps-status" id="gps-status"></div>
-        ${isHost ? '<button class="btn danger small" id="end-game">End game now</button>' : ''}`;
+        ${isHost ? '<div class="row"><button class="btn small" id="pause-game">⏸ Pause</button><button class="btn danger small" id="end-game">End game now</button></div>' : ''}`;
     } else if (room.phase === 'ended') {
       html = `<p class="phase-title">🏁 Game over</p>
         <button class="btn" id="show-results" style="width:100%;margin-bottom:8px">Show results</button>
@@ -948,6 +1005,49 @@
       ${room.mode === 'qr' && room.phase !== 'lobby' ? '<div id="flags-board"></div>' : ''}
       ${room.phase === 'ended' ? '<button class="btn" id="show-results" style="width:100%;margin:6px 0">Show results</button>' : ''}
       ${room.phase !== 'playing' ? '<button class="btn primary" id="tv-join" style="width:100%;margin-top:6px">🙋 Join the game instead</button>' : ''}`;
+  }
+
+  // ------------------------------------------------------------ ⭐ saved play areas
+  function savedAreasBox() {
+    const list = me.areas || [];
+    return `<div class="saved-areas"><p class="muted small-note" style="margin:0 0 6px">⭐ Saved areas</p>
+      ${list.length ? `<div class="area-list">${list.map((a, i) => `<span class="area-chip"><button type="button" class="btn small" data-area="${i}">📍 <span class="notranslate">${esc(a.name)}</span></button><button type="button" class="btn small" data-area-del="${i}" aria-label="Delete">✕</button></span>`).join('')}</div>`
+                   : '<p class="muted small-note" style="margin:0">Draw an area, then save it to reuse it next time.</p>'}</div>`;
+  }
+
+  async function storeAreas(list) {
+    const r = await api('/api/areas', { areas: list });
+    me.areas = r.areas;
+    if (googleMode && GoogleAuth.user()) await GoogleAuth.saveAreas(me.areas).catch((e) => console.warn('areas', e));
+  }
+
+  async function saveCurrentArea() {
+    if (!area) return;
+    const name = (prompt(t('Name this area (like “Our park”):'), '') || '').trim().slice(0, 30);
+    if (!name) return;
+    const entry = { name, cellSize: area.cellSize, points: area.polygon.flat(), savedAt: Date.now() };
+    try {
+      await storeAreas([entry, ...(me.areas || []).filter((a) => a.name !== name)].slice(0, 15));
+      toast(`⭐ Saved “${name}”!`);
+    } catch (e) { toast(e.message); }
+  }
+
+  function loadSavedArea(i) {
+    const a = (me.areas || [])[i];
+    if (!a) return;
+    draftPts = [];
+    for (let k = 0; k + 1 < a.points.length; k += 2) draftPts.push([a.points[k], a.points[k + 1]]);
+    const sel = $('#cell-size');
+    if (sel) sel.value = String(a.cellSize);
+    drawDraft();
+    map.fitPoints(draftPts);
+    toast(`Loaded “${a.name}” — tap Preview in 3D & confirm.`, 4000);
+  }
+
+  async function deleteSavedArea(i) {
+    const a = (me.areas || [])[i];
+    if (!a || !confirm(`Delete the saved area “${a.name}”?`)) return;
+    try { await storeAreas(me.areas.filter((_, k) => k !== i)); renderPanel(true); } catch (e) { toast(e.message); }
   }
 
   // ------------------------------------------------------------ teams & options
@@ -1006,7 +1106,7 @@
           <button class="btn" type="submit">OK</button>
         </form>
         <div id="flags-board"></div>
-        ${isHost ? '<button class="btn danger small" id="end-game" style="margin-top:12px">End game now</button>' : ''}`;
+        ${isHost ? '<div class="row" style="margin-top:12px"><button class="btn small" id="pause-game">⏸ Pause</button><button class="btn danger small" id="end-game">End game now</button></div>' : ''}`;
     }
     return `<p class="phase-title">🏁 Game over</p>
       <button class="btn" id="show-results" style="width:100%;margin-bottom:8px">Show results</button>
@@ -1104,6 +1204,11 @@
     on('back-lobby', () => phase('lobby'));
     on('start-game', () => phase('playing'));
     on('end-game', () => { if (confirm('End the game for everyone?')) phase('ended'); });
+    on('pause-game', () => phase('paused'));
+    on('resume-game', () => phase('playing'));
+    on('save-area', saveCurrentArea);
+    document.querySelectorAll('[data-area]').forEach((b) => { b.onclick = () => loadSavedArea(Number(b.dataset.area)); });
+    document.querySelectorAll('[data-area-del]').forEach((b) => { b.onclick = () => deleteSavedArea(Number(b.dataset.areaDel)); });
     on('again', () => phase('claiming'));
     on('new-area', () => phase('lobby'));
     on('mode-gps', () => setMode('gps'));
@@ -1226,7 +1331,7 @@
     } catch (e) { console.warn('Could not save result', e); }
     if (!out) return;
     Object.assign(me, out.fields);
-    lastProgress = { gameId: R.gameId, out };
+    lastProgress = { gameId: R.gameId, out, distance: (mine.stats && mine.stats.distance) || 0 };
     showMyResult(out);
   }
 
@@ -1234,7 +1339,9 @@
     const el = $('#my-result');
     if (!el) return;
     const li = Progress.levelInfo(me.xp || 0);
+    const ran = lastProgress && lastProgress.distance;
     el.innerHTML = `<b>+${out.gained} XP</b> · Level ${li.level}${out.levelUp ? ' <span class="levelup">⬆️ Level up!</span>' : ''}
+      ${ran >= 10 ? `<div class="new-badge">🏃 You ran ${fmtDist(ran)}!</div>` : ''}
       ${out.newBadges.map((id) => { const b = Progress.badge(id); return `<div class="new-badge">${b.icon} New badge: <b>${esc(b.name)}</b> — ${esc(b.desc)}</div>`; }).join('')}
       ${(out.completed || []).map((c) => `<div class="new-badge">📅 Challenge done: <b>${esc(c.text)}</b> +${c.xp} XP</div>`).join('')}
       ${(out.unlockedNow || []).map((u) => `<div class="new-badge">🎁 Unlocked: <b>${esc(u.value)}</b> ${u.key === 'pet' ? 'pet' : 'hat'}! Try it on your avatar.</div>`).join('')}`;
@@ -1278,7 +1385,7 @@
       <div class="list-row">
         <span class="lr-icon">${g.won ? '🏆' : g.mode === 'qr' ? '📷' : '🏃'}</span>
         <span class="lr-main"><b>${g.place ? `#${g.place} of ${g.players}` : 'Played'}</b> · ${g.mode === 'qr' ? 'QR flags' : 'GPS'}${g.team ? ` · ${g.team === 'red' ? '🔴' : '🔵'} team` : ''}<br>
-          <small class="muted">${new Date(g.at).toLocaleDateString()} · score ${g.score}</small></span>
+          <small class="muted">${new Date(g.at).toLocaleDateString()} · score ${g.score}</small>${g.distance >= 10 ? `<small class="muted"> · 🏃 ${fmtDist(g.distance)}</small>` : ''}</span>
         <span class="lr-side">+${g.xp} XP</span>
       </div>`).join('')}</div>` : '<p class="muted">No games yet — go play one!</p>'}`);
   }

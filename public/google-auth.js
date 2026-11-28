@@ -64,6 +64,7 @@
   }
 
   const saveAvatar = (avatar) => db.doc('profiles/' + auth.currentUser.uid).set({ avatar }, { merge: true });
+  const saveAreas = (areas) => db.doc('profiles/' + auth.currentUser.uid).set({ areas }, { merge: true });
 
   // Add one finished game to my profile (XP, badges, history) — once per game.
   async function recordResult(result) {
@@ -98,5 +99,5 @@
     }
   }
 
-  root.GoogleAuth = { init, onChange, user, idToken, signIn, signOut, claimName, saveAvatar, recordResult, deleteAccount, leaderboard };
+  root.GoogleAuth = { init, onChange, user, idToken, signIn, signOut, claimName, saveAvatar, recordResult, deleteAccount, leaderboard, saveAreas };
 })(this);

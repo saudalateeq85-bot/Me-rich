@@ -13,6 +13,9 @@
     { id: 'flag-hunter', icon: '🚩', name: 'Flag hunter', desc: 'Capture 20 QR flags', test: (t) => t.flags >= 20 },
     { id: 'power-player', icon: '⚡', name: 'Power player', desc: 'Grab 10 power-ups', test: (t) => t.powerups >= 10 },
     { id: 'team-player', icon: '🤝', name: 'Team player', desc: 'Win a team game', test: (t) => t.teamWins >= 1 },
+    { id: 'runner', icon: '🏃', name: 'Runner', desc: 'Run 1 km in total', test: (t) => t.distance >= 1000 },
+    { id: 'marathon', icon: '🏅', name: 'Marathon', desc: 'Run 42 km in total', test: (t) => t.distance >= 42195 },
+    { id: 'crowned', icon: '👑', name: 'Crowned', desc: 'Win a crown zone', test: (t) => t.zones >= 1 },
   ];
 
   // Avatar items unlocked by level.
@@ -38,6 +41,8 @@
     { id: 'cells50', icon: '🟩', text: 'Capture 50 land squares', metric: 'cells', goal: 50, xp: 25 },
     { id: 'team1', icon: '🤝', text: 'Play a team game', metric: 'teamGames', goal: 1, xp: 15 },
     { id: 'loop20', icon: '🌀', text: 'Capture 20+ squares in one loop', metric: 'bigLoops', goal: 1, xp: 30 },
+    { id: 'run500', icon: '🏃', text: 'Run 500 m', metric: 'distance', goal: 500, xp: 25 },
+    { id: 'zone1', icon: '👑', text: 'Win a crown zone', metric: 'zones', goal: 1, xp: 30 },
   ];
   const today = (at) => new Date(at || Date.now()).toISOString().slice(0, 10);
   function dailyFor(date) {
@@ -56,6 +61,7 @@
       games: 1, wins: result.won ? 1 : 0, steals: s.steals || 0, cuts: s.cuts || 0, powerups: s.powerups || 0,
       flags: result.mode === 'qr' ? s.captures || 0 : 0, cells: result.mode === 'qr' ? 0 : s.captures || 0,
       teamGames: result.team ? 1 : 0, bigLoops: (s.bestLoop || 0) >= 20 ? 1 : 0,
+      distance: Math.round(s.distance || 0), zones: s.zones || 0,
     };
   }
   // Today's challenges with this profile's progress.
@@ -69,7 +75,8 @@
     const s = (result && result.stats) || {};
     let xp = 10;                                         // for playing
     if (result.won) xp += 25;
-    xp += (s.steals || 0) * 2 + (s.cuts || 0) * 3 + (s.powerups || 0) * 2;
+    xp += (s.steals || 0) * 2 + (s.cuts || 0) * 3 + (s.powerups || 0) * 2 + (s.zones || 0) * 10;
+    xp += Math.min(40, Math.floor((s.distance || 0) / 100));   // +1 XP per 100 m run
     xp += result.mode === 'qr' ? (s.captures || 0) * 5 : Math.min(60, Math.round((s.captures || 0) / 3));
     return xp;
   }
@@ -82,7 +89,7 @@
     return { level, xp: xp || 0, from, to, progress: (xp - from) / (to - from) };
   }
 
-  const emptyTotals = () => ({ games: 0, wins: 0, steals: 0, cuts: 0, powerups: 0, flags: 0, cells: 0, bestLoop: 0, teamWins: 0 });
+  const emptyTotals = () => ({ games: 0, wins: 0, steals: 0, cuts: 0, powerups: 0, flags: 0, cells: 0, bestLoop: 0, teamWins: 0, distance: 0, zones: 0 });
 
   // Add one finished game to a profile. Returns the updated fields plus what's new.
   // profile: { games, wins, xp, totals, badges, history }   result: see xpFor, plus place, players, gameId, at
@@ -97,6 +104,8 @@
     totals.powerups += s.powerups || 0;
     if (result.mode === 'qr') totals.flags += s.captures || 0; else totals.cells += s.captures || 0;
     totals.bestLoop = Math.max(totals.bestLoop, s.bestLoop || 0);
+    totals.distance += Math.round(s.distance || 0);
+    totals.zones += s.zones || 0;
     if (result.won && result.team) totals.teamWins++;
     // Daily challenges
     const date = today(result.at);
@@ -116,7 +125,8 @@
     const badges = BADGES.filter((b) => had.has(b.id) || b.test(totals)).map((b) => b.id);
     const newBadges = badges.filter((id) => !had.has(id));
     const entry = { gameId: result.gameId, at: result.at || Date.now(), mode: result.mode, place: result.place,
-                    players: result.players, score: result.score, won: !!result.won, team: result.team || null, xp: gained };
+                    players: result.players, score: result.score, won: !!result.won, team: result.team || null, xp: gained,
+                    distance: Math.round(s.distance || 0) };
     const history = [entry, ...(p.history || [])].slice(0, 15);
     return {
       fields: { games: totals.games, wins: totals.wins, xp, totals, badges, history, daily },

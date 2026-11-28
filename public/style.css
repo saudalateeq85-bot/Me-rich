@@ -397,3 +397,20 @@ html[dir=rtl] .chat-msg:not(.mine) { align-self: flex-end; }
 html[dir=rtl] .map-buttons { right: auto; left: 12px; }
 html[dir=rtl] .dpad { left: auto; right: 16px; }
 html[dir=rtl] .timer { margin-left: 0; margin-right: auto; }
+
+/* ---------- pause */
+.paused-banner { position: fixed; left: 50%; top: calc(max(12px, env(safe-area-inset-top)) + 64px); transform: translateX(-50%); z-index: 700;
+  background: #ffcc33; color: var(--accent-ink); font: 700 18px Fredoka, Cairo, sans-serif; padding: 8px 18px; border-radius: 999px; box-shadow: var(--shadow); }
+body.paused #map { filter: grayscale(.7) brightness(.8); }
+
+/* ---------- crown zone */
+.zone-mark { display: flex; flex-direction: column; align-items: center; transform: translateY(-6px); pointer-events: none; }
+.zone-crown { font-size: 34px; animation: bob 1.2s ease-in-out infinite; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .5)); }
+.zone-time { background: #ffd60a; color: #2a2000; font: 700 12px Inter, sans-serif; padding: 1px 7px; border-radius: 999px; }
+.zone-you { margin-top: 3px; background: var(--good); color: #002a1a; font: 700 12px Inter, sans-serif; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+
+/* ---------- saved areas */
+.saved-areas { margin-bottom: 12px; }
+.area-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.area-chip { display: inline-flex; gap: 2px; }
+.area-chip .btn[data-area-del] { padding: 6px 9px; }

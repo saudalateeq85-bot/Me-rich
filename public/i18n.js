@@ -205,6 +205,22 @@
     'Our Land Grab game! 🚩': 'لعبتنا في لاند جراب! 🚩',
     'if this keeps happening, open the link in Safari or Chrome.': 'إذا تكرر هذا، افتح الرابط في Safari أو Chrome.',
     'Sign-in failed': 'فشل تسجيل الدخول',
+    // pause
+    '⏸ Pause': '⏸ إيقاف مؤقت', '▶️ Resume': '▶️ استئناف', '⏸️ Game paused': '⏸️ اللعبة متوقفة مؤقتًا',
+    'The timer is stopped. Nobody can capture land or flags until the game is back on.': 'المؤقت واقف. ما أحد يقدر ياخذ أراضي أو أعلام لين ترجع اللعبة.',
+    'Waiting for the host to resume…': 'بانتظار المضيف عشان يكمّل اللعبة…',
+    '⏸️ The host paused the game': '⏸️ المضيف أوقف اللعبة مؤقتًا', '▶️ The game is back on!': '▶️ رجعت اللعبة!',
+    'The game is paused': 'اللعبة متوقفة مؤقتًا',
+    // crown zone
+    '👑 A crown zone appeared! Stand in it for 10 seconds to win it!': '👑 ظهرت منطقة التاج! وقّف فيها 10 ثوانٍ عشان تفوز فيها!',
+    '👑 Nobody took the crown zone in time': '👑 ما أحد أخذ منطقة التاج في الوقت',
+    // saved areas
+    '⭐ Saved areas': '⭐ المناطق المحفوظة', 'Draw an area, then save it to reuse it next time.': 'ارسم منطقة، واحفظها عشان تستخدمها المرة الجاية.',
+    '⭐ Save this area': '⭐ احفظ هذه المنطقة', 'Name this area (like “Our park”):': 'سمِّ هذه المنطقة (مثل «حديقتنا»):',
+    'Delete': 'حذف',
+    // running & badges
+    'Runner': 'عدّاء', 'Run 1 km in total': 'اركض 1 كم بالمجموع', 'Marathon': 'ماراثون', 'Run 42 km in total': 'اركض 42 كم بالمجموع',
+    'Crowned': 'المتوَّج', 'Win a crown zone': 'افز بمنطقة التاج', 'Run 500 m': 'اركض 500 م',
   };
 
   // Rich sentences (with bold words) are translated as a whole (data-i18n-html in the page).
@@ -296,6 +312,17 @@
     [/^❌ (.+)$/, (m) => `❌ ${AR[m[1]] || m[1]}`],
     [/^(.+) — (.+)$/, (m) => (AR[m[2]] || /^(✅|🚩|⚔️|🔒|🤝)/.test(m[1]) ? `${tr(m[1])} — ${tr(m[2])}` : null)],
     [/^Flag (\d+)$/, (m) => `علم ${m[1]}`],
+    [/^👑 (.+) won the crown zone!$/, (m) => `👑 ${N(m[1])} فاز بمنطقة التاج!`],
+    [/^Too many corners \(the most is (\d+)\)$/, (m) => `زوايا كثيرة (الحد ${m[1]})`],
+    [/^You: (\d+)\/(\d+) s$/, (m) => `أنت: ${m[1]}/${m[2]} ث`],
+    [/^(\d+)s$/, (m) => `${m[1]} ث`],
+    [/^⏸ (\d+:\d+)$/, (m) => `⏸ ${m[1]}`],
+    [/^🏃 You ran (.+)!$/, (m) => `🏃 ركضت ${tr(m[1])}!`],
+    [/^🏃 (.+)$/, (m) => (/^[\d.]+ k?m$/.test(m[1]) ? `🏃 ${tr(m[1])}` : null)],
+    [/^· 🏃 (.+)$/, (m) => `· 🏃 ${tr(m[1])}`],
+    [/^⭐ Saved “(.+)”!$/, (m) => `⭐ تم حفظ «${N(m[1])}»!`],
+    [/^Loaded “(.+)” — tap Preview in 3D & confirm\.$/, (m) => `تم تحميل «${N(m[1])}» — اضغط معاينة ثلاثية الأبعاد وتأكيد.`],
+    [/^Delete the saved area “(.+)”\?$/, (m) => `حذف المنطقة المحفوظة «${N(m[1])}»؟`],
     [/^Code: (\w+)$/, (m) => `الرمز: ${m[1]}`],
     [/^#(\d+)$/, (m) => `#${m[1]}`],
     // recording & location
