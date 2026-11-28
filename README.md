@@ -20,6 +20,19 @@ A real-life running game for you and your friends. The host draws the play area 
 
 **Test mode** is off by default. The host can turn it on so players move with on-screen arrows or the keyboard (arrow keys/WASD) instead of running. This is only for trying the game at home.
 
+## Google sign-in and saved accounts (Firebase, free)
+
+With Firebase connected, players sign in with Google, and their name, avatar, wins and games are saved permanently in Firestore. This works even on hosts that wipe their files, like Render's free plan. Without it, the game falls back to username and password accounts stored on the server.
+
+1. Go to [console.firebase.google.com](https://console.firebase.google.com) and create a project (the free *Spark* plan; Analytics not needed).
+2. **Build → Authentication → Get started → Google → Enable**, pick your support email, then **Save**.
+3. **Authentication → Settings → Authorized domains → Add domain**, and add your site's domain (for example `land-grab-skmv.onrender.com`).
+4. **Build → Firestore Database → Create database** (any location, *production mode*). Then open **Rules**, paste in the contents of [`firestore.rules`](firestore.rules) and click **Publish**.
+5. **Project settings (⚙️) → Your apps → Web (`</>`)**: register the app and copy the `firebaseConfig` values.
+6. Set the server's `FIREBASE_CONFIG` environment variable to that config as JSON, e.g. `{"apiKey":"…","authDomain":"…","projectId":"…","appId":"…"}`.
+
+The web config is public by design (it identifies the project, it isn't a password). The Firestore rules are what protect the data: each person can only change their own profile, and player names can't be taken over.
+
 ## Map setup
 
 The site uses the first map it finds set up: **Apple Maps**, then **Google Maps**, then free **OpenStreetMap**, which needs no setup.

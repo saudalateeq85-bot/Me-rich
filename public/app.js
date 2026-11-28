@@ -29,13 +29,18 @@
     setTimeout(() => el.remove(), ms);
   }
 
-  async function api(path, body) {
+  async function api(path, body, retried) {
     const res = await fetch(path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
+    // The game server forgets sessions when it restarts; with Google sign-in we just log in again quietly.
+    if (res.status === 401 && !retried && path !== '/api/google-login' && googleMode && GoogleAuth.user()) {
+      const again = await googleSession({ silent: true }).catch(() => null);
+      if (again) return api(path, body, true);
+    }
     if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong'), { status: res.status });
     return data;
   }
@@ -83,6 +88,7 @@
 
   $('#logout-btn').onclick = async () => {
     try { await api('/api/logout', {}); } catch { /* ignore */ }
+    if (googleMode) await GoogleAuth.signOut().catch(() => {});
     logout();
   };
 
@@ -91,6 +97,77 @@
     store.del('lg_token'); store.del('lg_room');
     Realtime.reset();
     show('screen-auth');
+  }
+
+  // ------------------------------------------------------------ Google sign-in
+  let googleMode = false;
+
+  // Swap the Firebase sign-in for a game-server session. Returns true when signed in.
+  async function googleSession({ silent } = {}) {
+    const idToken = await GoogleAuth.idToken();
+    let data;
+    try {
+      data = await api('/api/google-login', { idToken }, true);
+    } catch (e) {
+      if (!silent) { show('screen-auth'); $('#google-error').textContent = e.message; }
+      return false;
+    }
+    if (data.needsUsername) {
+      if (silent) return false;
+      $('#name-input').value = data.suggested && data.suggested.length >= 3 ? data.suggested : '';
+      $('#name-error').textContent = '';
+      show('screen-name');
+      return false;
+    }
+    token = data.token;
+    store.set('lg_token', token);
+    if (!silent) {
+      enterHome(data.user);
+      await rejoinRoom();
+    }
+    return true;
+  }
+
+  $('#google-signin').onclick = async () => {
+    $('#google-error').textContent = '';
+    try {
+      await GoogleAuth.signIn(); // onChange takes it from here
+    } catch (e) {
+      const msg = {
+        'auth/popup-closed-by-user': '',
+        'auth/unauthorized-domain': 'This website isn’t approved in Firebase yet (Authorized domains).',
+        'auth/operation-not-allowed': 'Google sign-in isn’t turned on in Firebase yet.',
+        'auth/web-storage-unsupported': 'Open this link in Safari or Chrome to sign in.',
+      }[e.code];
+      $('#google-error').textContent = msg !== undefined ? msg : (e.message || 'Sign-in failed') + ' — if this keeps happening, open the link in Safari or Chrome.';
+    }
+  };
+
+  $('#name-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#name-input').value.trim();
+    $('#name-error').textContent = '';
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) { $('#name-error').textContent = 'Use 3–16 letters, numbers or _'; return; }
+    $('#name-submit').disabled = true;
+    try {
+      await GoogleAuth.claimName(name, Avatar.random());
+      await googleSession();
+    } catch (err) {
+      $('#name-error').textContent = /permission/i.test(err.message) ? 'That name is taken — try another' : err.message;
+    } finally {
+      $('#name-submit').disabled = false;
+    }
+  };
+  $('#name-cancel').onclick = async () => { await GoogleAuth.signOut(); logout(); };
+
+  async function rejoinRoom() {
+    const code = store.get('lg_room');
+    if (!code) return;
+    try {
+      await connect();
+      const r = await act('join', { code });
+      if (r.error) store.del('lg_room'); else startRoom(r.room);
+    } catch { store.del('lg_room'); }
   }
 
   // ------------------------------------------------------------ home + avatar
@@ -125,6 +202,7 @@
   $('#avatar-save').onclick = async () => {
     try {
       const data = await api('/api/avatar', { avatar: draft });
+      if (googleMode) await GoogleAuth.saveAvatar(data.user.avatar);
       me = data.user;
       $('#avatar-msg').textContent = 'Saved ✓';
     } catch (err) {
@@ -137,7 +215,7 @@
     await Maps.ready;
     config ||= await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
     if (config.setupError) throw new Error(config.setupError);
-    await Realtime.init(config, token);
+    await Realtime.init(config, () => token);
   }
 
   $('#create-room').onclick = async () => {
@@ -199,7 +277,10 @@
 
   async function saveDraftIfChanged() {
     if (JSON.stringify(draft) === JSON.stringify(me.avatar)) return;
-    try { me = (await api('/api/avatar', { avatar: draft })).user; } catch { /* ignore */ }
+    try {
+      me = (await api('/api/avatar', { avatar: draft })).user;
+      if (googleMode) await GoogleAuth.saveAvatar(me.avatar);
+    } catch { /* ignore */ }
   }
 
   // ------------------------------------------------------------ map
@@ -754,6 +835,15 @@
   function renderResults(open) {
     const el = $('#results');
     if (room.phase !== 'ended' || !room.results) { el.classList.add('hidden'); return; }
+    if (googleMode && GoogleAuth.user()) {
+      const ranking = room.results.ranking, mine = ranking.find((r) => r.username === me.username);
+      if (mine) {
+        const won = ranking[0].username === me.username && mine.score > 0;
+        GoogleAuth.recordResult(`${room.code}-${room.boardVersion}`, won)
+          .then((next) => { if (next) { me.wins = next.wins; me.games = next.games; } })
+          .catch((e) => console.warn('Could not save result', e));
+      }
+    }
     if (!open) return;
     const { ranking, total } = room.results;
     const w = ranking[0];
@@ -1002,16 +1092,33 @@
 
   // ------------------------------------------------------------ boot
   (async function boot() {
+    config = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+    if (config.firebase) {
+      googleMode = true;
+      $('#password-box').classList.add('hidden');
+      $('#google-loading').classList.remove('hidden');
+      try {
+        await GoogleAuth.init(config.firebase);
+      } catch (e) {
+        $('#google-loading').textContent = 'Couldn’t load Google sign-in. Check your connection and reload.';
+        return;
+      }
+      $('#google-loading').classList.add('hidden');
+      $('#google-box').classList.remove('hidden');
+      let first = true;
+      GoogleAuth.onChange(async (u) => {
+        if (!u) { if (!first) logout(); else show('screen-auth'); first = false; return; }
+        first = false;
+        if (me) return; // already in
+        await googleSession();
+      });
+      return;
+    }
     if (!token) return show('screen-auth');
     try {
       const { user } = await api('/api/me');
       enterHome(user);
-      const code = store.get('lg_room');
-      if (code) {
-        await connect();
-        const r = await act('join', { code });
-        if (r.error) store.del('lg_room'); else startRoom(r.room);
-      }
+      await rejoinRoom();
     } catch (err) {
       if (err.status === 401) logout(); else show('screen-auth');
     }

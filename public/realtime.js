@@ -27,7 +27,8 @@
       sb = root.supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
     } else {
       if (!root.io) await loadScript('/socket.io/socket.io.js');
-      socket = root.io({ auth: { token } });
+      // token may be a function so a fresh session is used after re-login.
+      socket = root.io({ auth: (cb) => cb({ token: typeof token === 'function' ? token() : token }) });
       socket.on('connect', () => { if (current) subscribeSocket(); });
       for (const ev of ['room', 'cells', 'trail', 'pos', 'hello', 'event']) {
         socket.on(ev, (payload) => current && current.onMessage(ev, payload));

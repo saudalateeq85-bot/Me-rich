@@ -205,3 +205,7 @@ label { display: block; margin-bottom: 12px; font-weight: 500; color: var(--mute
 /* area video */
 .video-card { width: 100%; max-width: 520px; }
 .video-card video { width: 100%; max-height: 60vh; border-radius: 12px; background: #000; }
+
+/* Google sign-in */
+.google-btn { background: #fff; color: #1f1f1f; border: 1px solid #dadce0; display: flex; align-items: center; justify-content: center; gap: 12px; font-family: Inter, sans-serif; font-weight: 600; }
+.small-note { font-size: 13px; margin: 10px 0 0; }
