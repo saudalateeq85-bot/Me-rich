@@ -525,9 +525,28 @@
     el.textContent = `📡 GPS ${good ? 'locked' : 'weak'} (±${Math.round(gpsAcc)} m)`;
   }
 
+  // Blue circle around me: how far off my location might be.
+  let accShape = null, roughWarned = false;
+  function drawAccuracy() {
+    if (accShape) { accShape.remove(); accShape = null; }
+    if (!map || !gpsPos || mode !== 'gps' || watching || !gpsAcc) return;
+    const r = Math.min(Math.max(gpsAcc, 3), 2000), pts = [];
+    const mLat = 111320, mLng = 111320 * Math.cos((gpsPos[0] * Math.PI) / 180);
+    for (let i = 0; i < 40; i++) {
+      const t = (i / 40) * Math.PI * 2;
+      pts.push([gpsPos[0] + (Math.sin(t) * r) / mLat, gpsPos[1] + (Math.cos(t) * r) / mLng]);
+    }
+    accShape = map.addPolygon([pts], { color: '#3a86ff', weight: 1.5, opacity: 0.8, fillColor: '#3a86ff', fillOpacity: 0.12 });
+    if (gpsAcc > 60 && !roughWarned) {
+      roughWarned = true;
+      toast(`📡 This device only knows roughly where you are (±${Math.round(gpsAcc)} m) — you’re somewhere inside the blue circle. Phones with GPS are much more exact.`, 8000);
+    }
+  }
+
   function onMyMove() {
     const p = me && playerMap.get(me.username);
     if (p) updateMarker(p);
+    drawAccuracy();
     const pos = myPos();
     if (!pos || !room || watching) return;
     // In GPS mode, skip readings that are too inaccurate to trust.
@@ -651,6 +670,7 @@
       map.setDraft([], () => {});
     }
     stopGps();
+    if (accShape) { accShape.remove(); accShape = null; }
     mode = 'gps'; simPos = null;
     $('#dpad').classList.add('hidden');
     $('#results').classList.add('hidden');

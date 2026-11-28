@@ -197,8 +197,9 @@
           const a = new mk.Annotation(coord(pt), () => {
             const d = document.createElement('div');
             d.className = 'vertex';
+            d.textContent = String(i + 1);
             return d;
-          }, { draggable: true, calloutEnabled: false, anchorOffset: new DOMPoint(0, 7) });
+          }, { draggable: true, calloutEnabled: false, anchorOffset: new DOMPoint(0, 13) });
           const sync = () => { const c = a.coordinate; cur[i] = [c.latitude, c.longitude]; drawShape(); };
           a.addEventListener('dragging', sync);
           a.addEventListener('drag-end', () => { sync(); onChange(cur.slice()); });
@@ -386,7 +387,7 @@
         }
         const cur = pts.slice();
         cur.forEach((pt, i) => {
-          const m = L.marker(pt, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="vertex"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }) });
+          const m = L.marker(pt, { draggable: true, icon: L.divIcon({ className: '', html: `<div class="vertex">${i + 1}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
           m.on('drag', (e) => { cur[i] = [e.latlng.lat, e.latlng.lng]; if (poly) poly.setLatLngs(cur); });
           m.on('dragend', () => onChange(cur.slice()));
           draftLayer.addLayer(m);
