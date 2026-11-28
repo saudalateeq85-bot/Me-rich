@@ -6,6 +6,15 @@
   <meta name="theme-color" content="#0f1724">
   <title>Land Grab</title>
   <meta name="description" content="Run around in real life, capture land and steal your friends' turf — or hunt QR-code flags.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Land Grab">
+  <meta property="og:title" content="Land Grab — capture the land with your friends">
+  <meta property="og:description" content="A real-life running game: walk the map, capture land, steal your friends’ turf, or hunt QR-code flags. Free, in your browser.">
+  <meta property="og:image" content="/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="/og.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/icons/favicon-64.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -77,6 +86,7 @@
         <h2>Your avatar</h2>
         <div class="avatar-preview" id="avatar-preview"></div>
         <div class="hello" id="hello"></div>
+        <div id="profile-box"></div>
         <div id="avatar-options"></div>
         <div class="row">
           <button class="btn" id="avatar-random">🎲 Randomize</button>
@@ -114,6 +124,9 @@
     </footer>
   </section>
 
+  <!-- general pop-up (history, leaderboard, invite, recap) -->
+  <div class="overlay modal-wrap hidden" id="modal"><div class="card modal-card" id="modal-card"></div></div>
+
   <!-- install instructions -->
   <div class="overlay hidden" id="install-help">
     <div class="card install-card">
@@ -128,9 +141,11 @@
     <div id="map"></div>
     <div class="hud">
       <button class="btn round" id="leave-btn" title="Leave room">✕</button>
-      <button class="code-chip" id="code-chip" title="Copy room code">
+      <button class="code-chip" id="code-chip" title="Invite friends">
         <span class="muted">ROOM</span> <b id="room-code">-----</b>
       </button>
+      <button class="btn round hud-btn" id="chat-btn" title="Chat">💬<span class="dot hidden" id="chat-dot"></span></button>
+      <button class="btn round hud-btn" id="sound-btn" title="Sound on/off">🔊</button>
       <div class="timer" id="timer"></div>
     </div>
     <div class="map-buttons">
@@ -144,6 +159,13 @@
       <div class="sheet-handle" id="sheet-handle"></div>
       <div id="phase-panel"></div>
       <div id="players"></div>
+    </div>
+    <div class="chat hidden" id="chat">
+      <div class="chat-head"><b>💬 Room chat</b><button class="btn round" id="chat-close" title="Close">✕</button></div>
+      <div class="chat-list" id="chat-list"></div>
+      <div class="reactions" id="reactions"></div>
+      <form class="chat-form" id="chat-form"><input id="chat-input" maxlength="120" placeholder="Say something nice…" autocomplete="off"><button class="btn primary" type="submit">Send</button></form>
+      <p class="muted small-note" id="chat-off" style="margin:0 12px 12px">The host turned chat off. You can still send reactions.</p>
     </div>
     <div class="overlay hidden" id="results"></div>
     <div class="overlay hidden" id="video-overlay"></div>
@@ -176,6 +198,9 @@
   <script src="realtime.js"></script>
   <script src="google-auth.js"></script>
   <script src="avatar.js"></script>
+  <script src="progress.js"></script>
+  <script src="sounds.js"></script>
+  <script src="/vendor/qrcode/qrcode.js"></script>
   <script src="maps.js"></script>
   <script src="preview3d.js"></script>
   <script src="/vendor/jsqr/jsQR.js"></script>

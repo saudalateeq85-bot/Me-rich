@@ -14,6 +14,7 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const VIDEO_DIR = path.join(DATA_DIR, 'videos');
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const REACTIONS = ['👍', '😂', '😮', '🔥', '😡', '🏃', '🎉', '💪'];
 const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
 
 const store = process.env.DATABASE_URL ? createPgStore(process.env.DATABASE_URL) : createMemoryStore(DATA_DIR);
@@ -37,7 +38,15 @@ const ctx = {
   },
 };
 
+app.set('trust proxy', true); // Render/Railway put the site behind a proxy (needed for https links)
 app.use(express.json({ limit: '20kb' }));
+
+// The home page, with full links for the share-preview picture (WhatsApp, Instagram…).
+const indexHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+app.get(['/', '/index.html'], (req, res) => {
+  const origin = `${req.protocol}://${req.get('host')}`;
+  res.type('html').set('Cache-Control', 'no-cache').send(indexHtml.replace(/content="\/og\.png"/g, `content="${origin}/og.png"`));
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/vendor/leaflet', express.static(path.join(__dirname, 'node_modules/leaflet/dist')));
 app.use('/vendor/maplibre', express.static(path.join(__dirname, 'node_modules/maplibre-gl/dist')));
@@ -117,9 +126,24 @@ io.on('connection', (socket) => {
     if (typeof cb === 'function') cb({ ok: true });
   });
   socket.on('unsub', () => { for (const r of socket.rooms) if (r.startsWith('room-')) socket.leave(r); socket.data.code = null; });
-  socket.on('relay', ({ event, payload } = {}) => {
+  socket.on('relay', async ({ event, payload } = {}) => {
     if (!socket.data.code || !payload) return;
-    if (event === 'hello') return socket.to('room-' + socket.data.code).emit('hello', { username: socket.data.username });
+    const to = socket.to('room-' + socket.data.code), username = socket.data.username;
+    if (event === 'hello') return to.emit('hello', { username });
+    if (event === 'chat' || event === 'react') {
+      const now = Date.now();
+      if (now - (socket.data.lastMsg || 0) < 400) return; // gentle rate limit
+      socket.data.lastMsg = now;
+      if (event === 'react') {
+        if (REACTIONS.includes(payload.emoji)) to.emit('react', { username, emoji: payload.emoji });
+        return;
+      }
+      const room = await store.getRoom(socket.data.code).catch(() => null);
+      if (!room || (room.settings && room.settings.chat === false)) return;
+      const text = String(payload.text || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120);
+      if (text) to.emit('chat', { username, text });
+      return;
+    }
     if (event !== 'pos') return;
     const pos = Array.isArray(payload.pos) ? payload.pos.map(Number) : null;
     if (!pos || pos.length !== 2 || !pos.every(Number.isFinite)) return;

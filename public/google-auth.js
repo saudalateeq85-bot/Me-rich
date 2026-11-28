@@ -65,17 +65,23 @@
 
   const saveAvatar = (avatar) => db.doc('profiles/' + auth.currentUser.uid).set({ avatar }, { merge: true });
 
-  // Add one game (and a win) to my profile, once per finished game.
-  async function recordResult(gameId, won) {
+  // Add one finished game to my profile (XP, badges, history) — once per game.
+  async function recordResult(result) {
     const ref = db.doc('profiles/' + auth.currentUser.uid);
     return db.runTransaction(async (t) => {
       const snap = await t.get(ref);
       const p = snap.exists ? snap.data() : {};
-      if (p.lastGame === gameId) return null;
-      const next = { games: (p.games || 0) + 1, wins: (p.wins || 0) + (won ? 1 : 0), lastGame: gameId };
-      t.set(ref, next, { merge: true });
-      return next;
+      if (p.lastGame === result.gameId || (p.history || []).some((h) => h.gameId === result.gameId)) return null;
+      const out = root.Progress.applyResult(p, result);
+      t.set(ref, { ...out.fields, lastGame: result.gameId }, { merge: true });
+      return out;
     });
+  }
+
+  // Top players by XP.
+  async function leaderboard() {
+    const snap = await db.collection('profiles').orderBy('xp', 'desc').limit(20).get();
+    return snap.docs.map((d) => d.data()).filter((p) => p.username);
   }
 
   // Delete the saved profile, free the player name, and delete the Google sign-in for this game.
@@ -92,5 +98,5 @@
     }
   }
 
-  root.GoogleAuth = { init, onChange, user, idToken, signIn, signOut, claimName, saveAvatar, recordResult, deleteAccount };
+  root.GoogleAuth = { init, onChange, user, idToken, signIn, signOut, claimName, saveAvatar, recordResult, deleteAccount, leaderboard };
 })(this);

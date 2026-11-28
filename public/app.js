@@ -162,13 +162,13 @@
   $('#name-cancel').onclick = async () => { await GoogleAuth.signOut(); logout(); };
 
   async function rejoinRoom() {
-    const flag = takePendingFlag();
-    const code = flag ? flagTokenFrom(flag).slice(0, 5).toUpperCase() : store.get('lg_room');
+    const flag = takePendingFlag(), join = takePendingJoin();
+    const code = flag ? flagTokenFrom(flag).slice(0, 5).toUpperCase() : join || store.get('lg_room');
     if (!code) return;
     try {
       await connect();
       const r = await act('join', { code });
-      if (r.error) { store.del('lg_room'); if (flag) toast('❌ ' + r.error, 5000); return; }
+      if (r.error) { store.del('lg_room'); if (flag || join) toast('❌ ' + r.error, 5000); return; }
       startRoom(r.room);
       if (flag) {
         const res = await scanCode(flag);
@@ -182,6 +182,7 @@
     me = user;
     draft = { ...user.avatar };
     $('#hello').innerHTML = `Hi, ${esc(user.username)}! <span class="muted" style="font-size:14px">🏆 ${user.wins} wins · ${user.games} games</span>`;
+    renderProfile();
     renderAvatarEditor();
     $('#delete-account').classList.toggle('hidden', !googleMode);
     show('screen-home');
@@ -280,7 +281,21 @@
       lastHeard.set(payload.username, Date.now());
       const p = playerMap.get(payload.username);
       if (p && event === 'pos' && Array.isArray(payload.pos)) { p.pos = payload.pos; updateMarker(p); }
-    } else if (event === 'event') toast(payload.text);
+    } else if (event === 'event') handleGameEvent(payload);
+    else if (event === 'chat') onChat(payload);
+    else if (event === 'react') onReact(payload);
+  }
+
+  function handleGameEvent(e) {
+    toast(e.text);
+    const mine = me && e.who === me.username;
+    const hitMe = me && (e.victim === me.username || (e.victims || []).includes(me.username));
+    if (e.type === 'capture') Sounds.play(mine ? (e.cells >= 30 ? 'bigCapture' : 'capture') : hitMe ? 'lost' : 'pop');
+    else if (e.type === 'steal') Sounds.play(mine ? 'steal' : hitMe ? 'lost' : 'pop');
+    else if (e.type === 'cut') Sounds.play(mine ? 'cut' : hitMe ? 'lost' : 'pop');
+    else if (e.type === 'powerup') Sounds.play(mine ? 'powerup' : 'pop');
+    else if (e.type === 'powerup-spawn') Sounds.play('pop');
+    else if (e.type === 'shielded') Sounds.play('error');
   }
 
   async function saveDraftIfChanged() {
@@ -387,7 +402,7 @@
   }
 
   function avatarHtml(p, isMe) {
-    return `<div class="pmarker ${isMe ? 'me' : ''}" style="--c:${p.color}"><div class="ring">${Avatar.svg(p.avatar, 40)}</div><div class="tag">${esc(p.username)}</div></div>`;
+    return `<div class="pmarker ${isMe ? 'me' : ''} ${p.shieldFor > 0 ? 'shielded' : ''}" style="--c:${p.color}"><div class="ring">${Avatar.svg(p.avatar, 40)}</div><div class="tag">${esc(p.username)}</div></div>`;
   }
 
   function updateMarker(p) {
@@ -396,7 +411,7 @@
     if (!map) return;
     const m = markers.get(p.username);
     if (!pos) { if (m) { m.handle.remove(); markers.delete(p.username); } return; }
-    const key = p.color + JSON.stringify(p.avatar);
+    const key = p.color + JSON.stringify(p.avatar) + (p.shieldFor > 0);
     if (!m) {
       markers.set(p.username, { key, handle: map.addMarker(pos, avatarHtml(p, isMe), isMe ? 1000 : 0) });
     } else {
@@ -576,7 +591,7 @@
   });
 
   // ------------------------------------------------------------ game screen
-  let timerInt = null, endsAt = 0, panelKey = '', tickSent = false;
+  let timerInt = null, endsAt = 0, panelKey = '', tickSent = false, lastBeep = 0;
 
   function enterGame(code) {
     store.set('lg_room', code);
@@ -594,7 +609,8 @@
   function heartbeat() {
     if (!room) return;
     Realtime.send('hello', { username: me.username });
-    if (++beats % 3 === 0) act('ping');
+    // During a game, check in every beat: keeps the clock moving (timer, power-ups) even if nobody moves.
+    if (room.phase === 'playing' || ++beats % 3 === 0) act('ping');
     if (room.phase === 'playing' && beats % 6 === 0) refresh(); // catch anything missed
     renderPlayers();
   }
@@ -619,6 +635,13 @@
     $('#results').classList.add('hidden');
     document.body.classList.remove('qr-mode');
     Scanner.close();
+    for (const h of puMarkers.values()) h.remove();
+    puMarkers.clear();
+    chatLog.length = 0;
+    chatOpen = false;
+    $('#chat').classList.add('hidden');
+    $('#chat-dot').classList.add('hidden');
+    closeModal();
     clearInterval(timerInt);
     clearInterval(heartbeatInt);
     Realtime.unsubscribe();
@@ -634,14 +657,7 @@
     exitGame();
   };
 
-  $('#code-chip').onclick = async () => {
-    if (!room) return;
-    const text = `Join my Land Grab game! Room code: ${room.code}\n${location.origin}`;
-    try {
-      if (navigator.share) await navigator.share({ text });
-      else { await navigator.clipboard.writeText(room.code); toast('Room code copied!'); }
-    } catch { /* cancelled */ }
-  };
+  $('#code-chip').onclick = () => { if (room) openInvite(); };
 
   $('#sheet-handle').onclick = () => $('#sheet').classList.toggle('collapsed');
 
@@ -703,6 +719,14 @@
     if (!qr && (data.phase !== 'lobby' || geoAllowed)) startGps();
     flagsAt = Date.now();
     keepAwake(data.phase === 'playing' || !!rec);
+    renderPowerups();
+    if (prevPhase && prevPhase !== data.phase) {
+      if (data.phase === 'playing') Sounds.play('start');
+      if (data.phase === 'ended' && data.results) {
+        const mine = data.results.ranking.find((r) => r.username === me.username);
+        Sounds.play(mine && mine.won ? 'win' : 'end');
+      }
+    }
     if (prevPhase !== data.phase) {
       if (data.phase === 'playing') toast(qr ? '🏁 Go! Find the flags and scan them!' : '🏁 The game has started — go grab land!');
       if (data.phase === 'claiming' && prevPhase && !qr) toast('📍 Tap the map to pick your starting land');
@@ -714,6 +738,18 @@
     renderFlagsBoard();
     renderPlayers();
     renderResults(prevPhase !== data.phase);
+  }
+
+  // Power-up boxes on the map (GPS games).
+  const puMarkers = new Map();
+  function renderPowerups() {
+    if (!map) return;
+    const list = room && room.mode !== 'qr' && area && room.phase === 'playing' ? room.powerups || [] : [];
+    const ids = new Set(list.map((x) => x.id));
+    for (const [id, h] of puMarkers) if (!ids.has(id)) { h.remove(); puMarkers.delete(id); }
+    for (const pu of list) {
+      if (!puMarkers.has(pu.id)) puMarkers.set(pu.id, map.addMarker(cellCenter(pu.idx), `<div class="pu" title="${pu.type}">${pu.type === 'shield' ? '🛡️' : '💣'}</div>`, 500));
+    }
   }
 
   function onCells({ changes, scores, boardVersion: bv }) {
@@ -729,6 +765,7 @@
     if (!room || room.phase !== 'playing' || !endsAt) { el.textContent = ''; return; }
     const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
     if (s === 0 && !tickSent) { tickSent = true; act('tick'); setTimeout(() => { tickSent = false; }, 5000); }
+    if (s > 0 && s <= 10 && s !== lastBeep) { lastBeep = s; Sounds.play('tick'); }
     el.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     el.style.color = s <= 60 ? 'var(--danger)' : '';
     if (room.mode === 'qr') renderFlagsBoard(); // keeps the 🔒 countdowns moving
@@ -742,10 +779,11 @@
     for (const p of list) {
       p.connected = p.username === me.username || now + clockOffset - p.lastSeen < 75000 || now - (lastHeard.get(p.username) || 0) < 60000;
     }
-    $('#players').innerHTML = `<div class="players">${list.map((p) => `
+    const teamTotals = room.settings.teams ? ['red', 'blue'].map((t) => ({ t, n: list.filter((p) => p.team === t).reduce((a, p) => a + (p.score || 0), 0) })) : null;
+    $('#players').innerHTML = (teamTotals && (area || room.mode === 'qr') ? `<div class="team-scores small">${teamTotals.map((x) => `<div style="--c:${x.t === 'red' ? '#e63946' : '#3a86ff'}"><b>${x.n}</b><span>${x.t === 'red' ? 'Red' : 'Blue'}</span></div>`).join('')}</div>` : '') + `<div class="players">${list.map((p) => `
       <div class="player ${p.connected ? '' : 'offline'}" style="--c:${p.color}">
         <div class="pav">${Avatar.svg(p.avatar, 34)}</div>
-        <div class="pname">${esc(p.username)} ${p.username === room.host ? '👑' : ''} ${p.username === me.username ? '<small>(you)</small>' : ''} ${p.connected ? '' : '<small>offline</small>'}</div>
+        <div class="pname">${esc(p.username)} ${p.username === room.host ? '👑' : ''}${p.shieldFor > 0 ? ' 🛡️' : ''} ${p.username === me.username ? '<small>(you)</small>' : ''} ${p.connected ? '' : '<small>offline</small>'}</div>
         ${area || room.mode === 'qr' ? `<div class="pscore">${p.score}<span class="muted" style="font-size:12px"> · ${total ? Math.round((p.score / total) * 100) : 0}%</span></div>` : ''}
       </div>`).join('')}</div>`;
   }
@@ -755,7 +793,8 @@
   function renderPanel(force) {
     const isHost = room.host === me.username;
     const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode, room.video && room.video.v, !!recordedVideo,
-      room.mode, (room.flags || []).map((f) => f.name).join('\u0001')].join('|');
+      room.mode, (room.flags || []).map((f) => f.name).join('\u0001'),
+      room.players.map((p) => p.username + ':' + (p.team || '')).join(',')].join('|');
     if (key === panelKey && !force) { updateGpsStatus(); return; }
     panelKey = key;
     const s = room.settings;
@@ -821,6 +860,9 @@
         ${isHost ? `<div class="row"><button class="btn primary" id="again">Play again</button><button class="btn" id="new-area">New area</button></div>`
                  : `<p class="muted">Waiting for ${host} to start another round…</p>`}`;
     }
+    if (room.phase === 'lobby' || room.phase === 'claiming') {
+      html += (isHost ? hostToggles() : '') + teamBox();
+    }
     if (room.phase !== 'lobby' && area) {
       html += `<div class="row" style="margin-top:10px">
         <button class="btn" id="view-3d">🧊 3D view</button>
@@ -831,6 +873,28 @@
     renderFlagsBoard();
     updateGpsStatus();
     drawDraft();
+  }
+
+  // ------------------------------------------------------------ teams & options
+  function hostToggles() {
+    const st = room.settings;
+    return `<div class="toggles">
+      <p class="muted small-note" style="margin:0 0 4px">Game options</p>
+      <label class="toggle"><input type="checkbox" id="opt-teams" ${st.teams ? 'checked' : ''}> 👥 Teams (Red vs Blue)</label>
+      ${room.mode !== 'qr' ? `<label class="toggle"><input type="checkbox" id="opt-powerups" ${st.powerups !== false ? 'checked' : ''}> ⚡ Power-ups on the map (🛡️ shields &amp; 💣 land bombs)</label>` : ''}
+      <label class="toggle"><input type="checkbox" id="opt-chat" ${st.chat !== false ? 'checked' : ''}> 💬 Room chat (turn off for young kids)</label>
+    </div>`;
+  }
+
+  function teamBox() {
+    if (!room.settings.teams) return '';
+    const names = (t) => room.players.filter((p) => p.team === t).map((p) => esc(p.username)).join(', ') || '—';
+    const mine = (room.players.find((p) => me && p.username === me.username) || {}).team;
+    return `<p class="muted small-note" style="margin:12px 0 6px">Pick your team:</p>
+      <div class="teams">${['red', 'blue'].map((t) => `
+        <button type="button" class="team-pick team-${t} ${mine === t ? 'on' : ''}" data-team="${t}">
+          <b>${t === 'red' ? '🔴 Red team' : '🔵 Blue team'}</b><span>${names(t)}</span>
+        </button>`).join('')}</div>`;
   }
 
   // ------------------------------------------------------------ QR-code flag mode
@@ -884,8 +948,8 @@
     el.innerHTML = `<div class="flags">${(room.flags || []).map((f) => {
       const p = f.owner && playerMap.get(f.owner);
       const left = f.owner ? Math.ceil((flagsAt + f.lockedFor - now) / 1000) : 0;
-      return `<div class="flag ${f.owner ? 'owned' : ''}" style="--c:${p ? p.color : '#3a4a6b'}">
-        <div class="flag-top"><span>#${f.id}</span>${left > 0 ? `<span>🔒 ${left}s</span>` : ''}</div>
+      return `<div class="flag ${f.owner ? 'owned' : ''} ${f.value > 1 ? 'golden' : ''}" style="--c:${p ? p.color : '#3a4a6b'}">
+        <div class="flag-top"><span>#${f.id}${f.value > 1 ? ` ⭐ ${f.value} pts` : ''}</span>${left > 0 ? `<span>🔒 ${left}s</span>` : ''}</div>
         <div class="flag-title">${esc(f.name)}</div>
         <div class="flag-owner">${f.owner ? `${p ? `<span class="mini-av">${Avatar.svg(p.avatar, 22)}</span>` : ''}${esc(f.owner)}` : '🏳️ Free'}</div>
       </div>`;
@@ -901,11 +965,13 @@
 
   async function scanCode(text) {
     const r = await act('scan', { token: flagTokenFrom(text) });
-    if (r.error) return { ok: false, title: '❌ ' + r.error };
+    if (r.error) { Sounds.play('error'); return { ok: false, title: '❌ ' + r.error }; }
     const sc = r.scan || {};
+    if (sc.status === 'mine' || sc.status === 'locked' || sc.status === 'team') Sounds.play('error');
     switch (sc.status) {
-      case 'captured': return { ok: true, title: `🚩 You captured ${sc.name}!` };
-      case 'stolen': return { ok: true, title: `⚔️ You stole ${sc.name}!`, detail: `from ${sc.from}` };
+      case 'captured': return { ok: true, title: `🚩 You captured ${sc.name}!`, detail: sc.value > 1 ? `⭐ Golden flag: ${sc.value} points!` : '' };
+      case 'stolen': return { ok: true, title: `⚔️ You stole ${sc.name}!`, detail: `from ${sc.from}${sc.value > 1 ? ` · ⭐ ${sc.value} points` : ''}` };
+      case 'team': return { ok: false, title: `🤝 Your team already has ${sc.name}`, detail: `${sc.owner} took it. Find another one!` };
       case 'mine': return { ok: false, title: `✅ ${sc.name} is already yours`, detail: 'Go find another flag!' };
       case 'locked': return { ok: false, title: `🔒 ${sc.name} is protected`, detail: `${sc.owner} just took it — try again in ${sc.seconds}s` };
       default: return { ok: false, title: 'Hmm, try again' };
@@ -918,12 +984,21 @@
     try { f = sessionStorage.getItem('lg_flag'); sessionStorage.removeItem('lg_flag'); } catch { /* ignore */ }
     return f;
   }
-  (function rememberFlagFromUrl() {
-    const f = new URLSearchParams(location.search).get('flag');
-    if (!f) return;
-    try { sessionStorage.setItem('lg_flag', f); } catch { /* ignore */ }
+  (function rememberLinkFromUrl() {
+    const q = new URLSearchParams(location.search);
+    const f = q.get('flag'), j = q.get('join');
+    if (!f && !j) return;
+    try {
+      if (f) sessionStorage.setItem('lg_flag', f);
+      if (j) sessionStorage.setItem('lg_join', j.toUpperCase().slice(0, 5));
+    } catch { /* ignore */ }
     history.replaceState(null, '', location.pathname);
   })();
+  function takePendingJoin() {
+    let j = null;
+    try { j = sessionStorage.getItem('lg_join'); sessionStorage.removeItem('lg_join'); } catch { /* ignore */ }
+    return j;
+  }
 
   function bindPanel() {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
@@ -960,6 +1035,15 @@
     on('mode-sim', () => setMode('sim'));
     on('show-results', () => renderResults(true));
 
+    // Options & teams
+    const opt = async (key, val) => { const r = await act('settings', { [key]: val }); if (r.error) toast(r.error); };
+    const t1 = $('#opt-teams'); if (t1) t1.onchange = () => opt('teams', t1.checked);
+    const t2 = $('#opt-powerups'); if (t2) t2.onchange = () => opt('powerups', t2.checked);
+    const t3 = $('#opt-chat'); if (t3) t3.onchange = () => opt('chat', t3.checked);
+    document.querySelectorAll('[data-team]').forEach((b) => {
+      b.onclick = async () => { const r = await act('team', { team: b.dataset.team }); if (r.error) toast(r.error); else Sounds.play('pop'); };
+    });
+
     // QR flag mode
     const pickMode = async (m) => { const r = await act('mode', { mode: m }); if (r.error) toast(r.error); };
     on('pick-gps', () => pickMode('gps'));
@@ -984,33 +1068,338 @@
     };
   }
 
+  const recordedGames = new Set();
   function renderResults(open) {
     const el = $('#results');
     if (room.phase !== 'ended' || !room.results) { el.classList.add('hidden'); return; }
-    if (googleMode && GoogleAuth.user()) {
-      const ranking = room.results.ranking, mine = ranking.find((r) => r.username === me.username);
-      if (mine) {
-        const won = ranking[0].username === me.username && mine.score > 0;
-        GoogleAuth.recordResult(`${room.code}-${room.boardVersion}`, won)
-          .then((next) => { if (next) { me.wins = next.wins; me.games = next.games; } })
-          .catch((e) => console.warn('Could not save result', e));
-      }
-    }
+    const R = room.results;
+    const idx = R.ranking.findIndex((r) => r.username === me.username);
+    if (idx >= 0 && R.gameId && !recordedGames.has(R.gameId)) { recordedGames.add(R.gameId); recordMyResult(R, idx); }
     if (!open) return;
-    const { ranking, total } = room.results;
-    const w = ranking[0];
+    const { ranking, total, teams } = R;
     const medal = ['🥇', '🥈', '🥉'];
+    const unit = room.mode === 'qr' ? 'points' : 'cells';
+    let head;
+    if (teams) {
+      const tie = teams[0].score === teams[1].score;
+      head = `<div class="crown">${tie ? '🤝' : '👑'}</div>
+        <h2 style="color:${tie ? 'var(--text)' : teams[0].color}">${tie ? 'It’s a tie!' : esc(teams[0].name) + ' wins!'}</h2>
+        <div class="team-scores">${teams.map((t) => `<div style="--c:${t.color}"><b>${t.score}</b><span>${esc(t.name)}</span></div>`).join('')}</div>`;
+    } else {
+      const w = ranking[0];
+      head = w ? `<div class="crown">👑</div>
+        <div class="winner-av" style="--c:${w.color}">${Avatar.svg(w.avatar, 104)}</div>
+        <h2>${esc(w.username)} wins!</h2>
+        <p class="muted">${room.mode === 'qr' ? `${w.score} of ${total} points` : `${w.score} cells · ${total ? Math.round((w.score / total) * 100) : 0}% of the map`}</p>` : '';
+    }
     el.innerHTML = `<div class="card results-card">
-      <div class="crown">👑</div>
-      ${w ? `<div class="winner-av" style="--c:${w.color}">${Avatar.svg(w.avatar, 104)}</div>
-      <h2>${esc(w.username)} wins!</h2>
-      <p class="muted">${room.mode === 'qr' ? `${w.score} of ${total} flags` : `${w.score} cells · ${total ? Math.round((w.score / total) * 100) : 0}% of the map`}</p>` : ''}
-      <ol>${ranking.map((r, i) => `<li style="--c:${r.color}"><span>${medal[i] || i + 1 + '.'}</span><span>${esc(r.username)}</span><span>${r.score}</span></li>`).join('')}</ol>
-      <button class="btn primary big" id="close-results">See the map</button>
+      ${head}
+      <ol>${ranking.map((r, i) => `<li style="--c:${r.color}"><span>${medal[i] || i + 1 + '.'}</span><span>${esc(r.username)}${r.won ? ' 🏆' : ''}</span><span>${r.score} ${unit}</span></li>`).join('')}</ol>
+      <div class="my-result" id="my-result">${idx >= 0 ? `Saving your progress…` : ''}</div>
+      <div class="row">
+        <button class="btn" id="share-recap">📸 Share recap</button>
+        <button class="btn primary" id="close-results">${room.mode === 'qr' ? 'See the flags' : 'See the map'}</button>
+      </div>
     </div>`;
     el.classList.remove('hidden');
     $('#close-results').onclick = () => el.classList.add('hidden');
+    $('#share-recap').onclick = shareRecap;
+    if (lastProgress && lastProgress.gameId === R.gameId) showMyResult(lastProgress.out);
   }
+
+  // Add this game to my profile: XP, badges, history.
+  let lastProgress = null;
+  async function recordMyResult(R, idx) {
+    const mine = R.ranking[idx];
+    const result = { ...mine, mode: R.mode, place: idx + 1, players: R.ranking.length, gameId: R.gameId, at: R.endedAt };
+    let out = null;
+    try {
+      if (googleMode && GoogleAuth.user()) out = await GoogleAuth.recordResult(result);
+      else out = Progress.applyResult(me, result); // the server saves the same thing for you
+    } catch (e) { console.warn('Could not save result', e); }
+    if (!out) return;
+    Object.assign(me, out.fields);
+    lastProgress = { gameId: R.gameId, out };
+    showMyResult(out);
+  }
+
+  function showMyResult(out) {
+    const el = $('#my-result');
+    if (!el) return;
+    const li = Progress.levelInfo(me.xp || 0);
+    el.innerHTML = `<b>+${out.gained} XP</b> · Level ${li.level}${out.levelUp ? ' <span class="levelup">⬆️ Level up!</span>' : ''}
+      ${out.newBadges.map((id) => { const b = Progress.badge(id); return `<div class="new-badge">${b.icon} New badge: <b>${esc(b.name)}</b> — ${esc(b.desc)}</div>`; }).join('')}`;
+  }
+
+  // ------------------------------------------------------------ pop-up window
+  function openModal(html) {
+    $('#modal-card').innerHTML = html + '<button class="btn primary big" id="modal-close" style="margin-top:14px">Close</button>';
+    $('#modal').classList.remove('hidden');
+    $('#modal-close').onclick = closeModal;
+  }
+  function closeModal() { $('#modal').classList.add('hidden'); $('#modal-card').innerHTML = ''; }
+  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+
+  // ------------------------------------------------------------ profile, history, leaderboard
+  function renderProfile() {
+    const li = Progress.levelInfo(me.xp || 0);
+    const have = new Set(me.badges || []);
+    $('#profile-box').innerHTML = `
+      <div class="level-row"><span class="level">Lv ${li.level}</span>
+        <div class="xpbar"><div style="width:${Math.max(3, Math.round(li.progress * 100))}%"></div></div>
+        <span class="muted xp">${li.xp} / ${li.to} XP</span></div>
+      <div class="badges">${Progress.BADGES.map((b) => `<button type="button" class="badge ${have.has(b.id) ? 'got' : ''}" data-badge="${b.id}" aria-label="${esc(b.name)}">${b.icon}</button>`).join('')}</div>
+      <div class="row" style="margin-bottom:14px"><button class="btn small" id="history-btn">📜 Match history</button><button class="btn small" id="leaderboard-btn">🏆 Leaderboard</button></div>`;
+    document.querySelectorAll('[data-badge]').forEach((b) => {
+      b.onclick = () => { const x = Progress.badge(b.dataset.badge); toast(`${x.icon} ${x.name} — ${x.desc}${have.has(x.id) ? ' ✅' : ''}`, 3500); };
+    });
+    $('#history-btn').onclick = openHistory;
+    $('#leaderboard-btn').onclick = openLeaderboard;
+  }
+
+  function openHistory() {
+    const h = me.history || [];
+    openModal(`<h2>📜 Match history</h2>${h.length ? `<div class="list">${h.map((g) => `
+      <div class="list-row">
+        <span class="lr-icon">${g.won ? '🏆' : g.mode === 'qr' ? '📷' : '🏃'}</span>
+        <span class="lr-main"><b>${g.place ? `#${g.place} of ${g.players}` : 'Played'}</b> · ${g.mode === 'qr' ? 'QR flags' : 'GPS'}${g.team ? ` · ${g.team === 'red' ? '🔴' : '🔵'} team` : ''}<br>
+          <small class="muted">${new Date(g.at).toLocaleDateString()} · score ${g.score}</small></span>
+        <span class="lr-side">+${g.xp} XP</span>
+      </div>`).join('')}</div>` : '<p class="muted">No games yet — go play one!</p>'}`);
+  }
+
+  async function openLeaderboard() {
+    openModal('<h2>🏆 Leaderboard</h2><p class="muted" id="lb-body">Loading…</p>');
+    let players = [];
+    try {
+      players = googleMode ? await GoogleAuth.leaderboard() : (await api('/api/leaderboard')).players;
+    } catch (e) {
+      const b = $('#lb-body'); if (b) b.textContent = 'Couldn’t load the leaderboard.';
+      return;
+    }
+    const body = $('#lb-body');
+    if (!body) return;
+    if (!players.length) { body.textContent = 'No one has finished a game yet.'; return; }
+    const div = document.createElement('div');
+    div.className = 'list';
+    div.innerHTML = players.map((p, i) => `
+      <div class="list-row ${me && p.username === me.username ? 'me' : ''}">
+        <span class="lr-icon">${['🥇', '🥈', '🥉'][i] || i + 1}</span>
+        <span class="mini-av big">${Avatar.svg(p.avatar, 30)}</span>
+        <span class="lr-main"><b>${esc(p.username)}</b><br><small class="muted">Level ${Progress.levelFor(p.xp || 0)} · ${p.wins || 0} wins</small></span>
+        <span class="lr-side">${p.xp || 0} XP</span>
+      </div>`).join('');
+    body.replaceWith(div);
+  }
+
+  // ------------------------------------------------------------ invites
+  function openInvite() {
+    const link = `${location.origin}/?join=${room.code}`;
+    const qr = qrcode(0, 'M');
+    qr.addData(link);
+    qr.make();
+    openModal(`<h2>📨 Invite friends</h2>
+      <p class="muted">Friends can scan this with their camera, or use the room code <b class="big-code">${room.code}</b>.</p>
+      <div class="invite-qr">${qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true })}</div>
+      <div class="row"><button class="btn primary" id="invite-share">📤 Share link</button><button class="btn" id="invite-copy">📋 Copy link</button></div>`);
+    $('#invite-share').onclick = async () => {
+      try {
+        if (navigator.share) await navigator.share({ title: 'Land Grab', text: `Join my Land Grab game! Room code: ${room.code}`, url: link });
+        else { await navigator.clipboard.writeText(link); toast('Link copied!'); }
+      } catch { /* cancelled */ }
+    };
+    $('#invite-copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(link); toast('Link copied!'); } catch { toast(link, 6000); }
+    };
+  }
+
+  // ------------------------------------------------------------ recap picture
+  const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+
+  async function makeRecap() {
+    const R = room.results, W = 1080, H = 1350;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#24365e'); g.addColorStop(1, '#0f1724');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    const font = (w, size) => `${w} ${size}px Fredoka, Inter, sans-serif`;
+    x.textAlign = 'center';
+    x.fillStyle = '#ffcc33'; x.font = font(700, 84); x.fillText('🚩 Land Grab', W / 2, 120);
+    x.fillStyle = '#a9b6d3'; x.font = font(500, 34);
+    x.fillText(`${R.mode === 'qr' ? 'QR-flag hunt' : 'Land battle'} · ${new Date(R.endedAt || Date.now()).toLocaleDateString()}`, W / 2, 175);
+
+    // Winner
+    let y = 230;
+    if (R.teams) {
+      const tie = R.teams[0].score === R.teams[1].score;
+      x.fillStyle = tie ? '#f1f5ff' : R.teams[0].color; x.font = font(700, 76);
+      x.fillText(tie ? 'It’s a tie!' : `${R.teams[0].name} wins!`, W / 2, y + 90);
+      x.font = font(600, 44); x.fillStyle = '#f1f5ff';
+      x.fillText(R.teams.map((t) => `${t.name.split(' ')[0]} ${t.score}`).join('   ·   '), W / 2, y + 160);
+      y += 200;
+    } else if (R.ranking[0]) {
+      const w = R.ranking[0];
+      try {
+        const img = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(Avatar.svg(w.avatar, 220)));
+        x.save(); x.beginPath(); x.arc(W / 2, y + 120, 115, 0, Math.PI * 2); x.fillStyle = '#fff'; x.fill();
+        x.lineWidth = 12; x.strokeStyle = w.color; x.stroke(); x.clip(); x.drawImage(img, W / 2 - 110, y + 20, 220, 220); x.restore();
+      } catch { /* picture without avatar */ }
+      x.fillStyle = '#f1f5ff'; x.font = font(700, 70); x.fillText(`👑 ${w.username} wins!`, W / 2, y + 320);
+      y += 350;
+    }
+
+    // Mini map of who owns what
+    const box = { x: 90, y: y + 20, w: W - 180, h: 420 };
+    x.fillStyle = 'rgba(255,255,255,0.06)'; x.fillRect(box.x, box.y, box.w, box.h);
+    if (R.mode === 'qr') {
+      const flags = room.flags || [], cols = Math.ceil(Math.sqrt(flags.length * box.w / box.h)), rows = Math.ceil(flags.length / cols);
+      const cw = box.w / cols, ch = box.h / rows;
+      flags.forEach((f, i) => {
+        const p = f.owner && playerMap.get(f.owner);
+        x.fillStyle = p ? p.color : '#3a4a6b';
+        x.fillRect(box.x + (i % cols) * cw + 6, box.y + Math.floor(i / cols) * ch + 6, cw - 12, ch - 12);
+        x.fillStyle = '#fff'; x.font = font(700, Math.min(40, ch / 3));
+        x.fillText((f.value > 1 ? '⭐' : '🚩'), box.x + (i % cols) * cw + cw / 2, box.y + Math.floor(i / cols) * ch + ch / 2 + 12);
+      });
+    } else if (area) {
+      const s = Math.min(box.w / area.cols, box.h / area.rows);
+      const ox = box.x + (box.w - s * area.cols) / 2, oy = box.y + (box.h - s * area.rows) / 2;
+      for (let i = 0; i < area.cols * area.rows; i++) {
+        if (area.inside[i] !== '1') continue;
+        const r = Math.floor(i / area.cols), col = i % area.cols;
+        x.fillStyle = owners[i] ? colorOf(owners[i]) : 'rgba(255,204,51,0.18)';
+        x.fillRect(ox + col * s, oy + (area.rows - 1 - r) * s, Math.ceil(s), Math.ceil(s)); // north is up
+      }
+    }
+    y = box.y + box.h + 50;
+
+    // Ranking
+    x.textAlign = 'left';
+    R.ranking.slice(0, 5).forEach((r, i) => {
+      x.fillStyle = r.color; x.fillRect(90, y + i * 64, 14, 46);
+      x.fillStyle = '#f1f5ff'; x.font = font(600, 40);
+      x.fillText(`${['🥇', '🥈', '🥉'][i] || (i + 1) + '.'} ${r.username}`, 124, y + i * 64 + 36);
+      x.textAlign = 'right'; x.fillText(String(r.score), W - 90, y + i * 64 + 36); x.textAlign = 'left';
+    });
+    x.textAlign = 'center'; x.fillStyle = '#a9b6d3'; x.font = font(500, 32);
+    x.fillText(`Play free at ${location.host}`, W / 2, H - 50);
+    return new Promise((res) => c.toBlob(res, 'image/png'));
+  }
+
+  async function shareRecap() {
+    const btn = $('#share-recap');
+    if (btn) { btn.disabled = true; btn.textContent = 'Making picture…'; }
+    try {
+      const blob = await makeRecap();
+      const file = new File([blob], `land-grab-${room.code}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Land Grab', text: 'Our Land Grab game! 🚩' }).catch(() => {});
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = file.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        toast('📸 Recap picture saved!');
+      }
+    } catch (e) {
+      toast('Couldn’t make the picture: ' + e.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '📸 Share recap'; }
+    }
+  }
+
+  // ------------------------------------------------------------ chat & reactions
+  const REACTIONS = ['👍', '😂', '😮', '🔥', '😡', '🏃', '🎉', '💪'];
+  const chatLog = [];
+  let chatOpen = false, lastChatAt = 0;
+  // A short list of words to mask — this is a family game.
+  const BAD = /\b(fuck\w*|shit\w*|bitch\w*|bastard|asshole|dick|cunt|whore|slut|nigg\w*|fag\w*|retard\w*)\b/gi;
+  const clean = (t) => String(t || '').replace(/[\u0000-\u001f]/g, '').slice(0, 120).replace(BAD, (w) => '*'.repeat(w.length));
+  const chatAllowed = () => !room || room.settings.chat !== false;
+
+  $('#reactions').innerHTML = REACTIONS.map((e) => `<button type="button" data-react="${e}">${e}</button>`).join('');
+  document.querySelectorAll('[data-react]').forEach((b) => { b.onclick = () => sendReaction(b.dataset.react); });
+  $('#chat-btn').onclick = () => {
+    chatOpen = !chatOpen;
+    $('#chat').classList.toggle('hidden', !chatOpen);
+    $('#chat-dot').classList.add('hidden');
+    $('#chat-off').classList.toggle('hidden', chatAllowed());
+    $('#chat-form').classList.toggle('hidden', !chatAllowed());
+    if (chatOpen) renderChat();
+  };
+  $('#chat-close').onclick = () => { chatOpen = false; $('#chat').classList.add('hidden'); };
+  $('#chat-form').onsubmit = (e) => {
+    e.preventDefault();
+    const text = clean($('#chat-input').value.trim());
+    if (!text || !room) return;
+    if (!chatAllowed()) return toast('The host turned chat off');
+    if (Date.now() - lastChatAt < 1000) return toast('Slow down a little 🙂');
+    lastChatAt = Date.now();
+    Realtime.send('chat', { username: me.username, text });
+    addChat(me.username, text);
+    $('#chat-input').value = '';
+  };
+
+  function addChat(username, text) {
+    chatLog.push({ username, text, at: Date.now() });
+    if (chatLog.length > 60) chatLog.shift();
+    if (chatOpen) renderChat();
+  }
+  function renderChat() {
+    const list = $('#chat-list');
+    list.textContent = '';
+    if (!chatLog.length) { const p = document.createElement('p'); p.className = 'muted small-note'; p.textContent = 'No messages yet. Say hi! 👋'; list.appendChild(p); }
+    for (const m of chatLog) {
+      const row = document.createElement('div');
+      row.className = 'chat-msg' + (me && m.username === me.username ? ' mine' : '');
+      const who = document.createElement('b');
+      who.textContent = m.username;
+      const p = playerMap.get(m.username);
+      if (p) who.style.color = p.color;
+      const t = document.createElement('span');
+      t.textContent = m.text;
+      row.append(who, t);
+      list.appendChild(row);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+  function onChat(m) {
+    if (!chatAllowed() || !m || typeof m.text !== 'string') return;
+    lastHeard.set(m.username, Date.now());
+    addChat(m.username, clean(m.text));
+    if (!chatOpen) { $('#chat-dot').classList.remove('hidden'); Sounds.play('pop'); }
+  }
+
+  function sendReaction(emoji) {
+    if (!room || !REACTIONS.includes(emoji)) return;
+    Realtime.send('react', { username: me.username, emoji });
+    showReaction(me.username, emoji);
+  }
+  function onReact(m) {
+    if (!m || !REACTIONS.includes(m.emoji)) return;
+    lastHeard.set(m.username, Date.now());
+    showReaction(m.username, m.emoji);
+  }
+  // Float the emoji above the player's avatar on the map (or show a small note without a map).
+  function showReaction(username, emoji) {
+    const p = playerMap.get(username);
+    const pos = p && (me && username === me.username ? myPos() : p.pos);
+    if (room && room.mode !== 'qr' && map && pos) {
+      const h = map.addMarker(pos, `<div class="float-emoji">${emoji}</div>`, 2000);
+      setTimeout(() => h.remove(), 2600);
+    } else {
+      toast(`${username} ${emoji}`, 1800);
+    }
+  }
+
+  // ------------------------------------------------------------ sound toggle
+  const soundBtn = $('#sound-btn');
+  const paintSound = () => { soundBtn.textContent = Sounds.muted ? '🔇' : '🔊'; };
+  soundBtn.onclick = () => { Sounds.setMuted(!Sounds.muted); paintSound(); };
+  paintSound();
 
   // ------------------------------------------------------------ host recording (camera + GPS)
   let rec = null;              // active recording

@@ -30,7 +30,7 @@
       // token may be a function so a fresh session is used after re-login.
       socket = root.io({ auth: (cb) => cb({ token: typeof token === 'function' ? token() : token }) });
       socket.on('connect', () => { if (current) subscribeSocket(); });
-      for (const ev of ['room', 'cells', 'trail', 'pos', 'hello', 'event']) {
+      for (const ev of ['room', 'cells', 'trail', 'pos', 'hello', 'event', 'chat', 'react']) {
         socket.on(ev, (payload) => current && current.onMessage(ev, payload));
       }
     }

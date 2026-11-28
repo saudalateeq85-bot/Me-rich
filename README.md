@@ -20,6 +20,18 @@ A real-life running game for you and your friends. The host draws the play area 
 
 **Test mode** is off by default. The host can turn it on so players move with on-screen arrows or the keyboard (arrow keys/WASD) instead of running. This is only for trying the game at home.
 
+## ✨ Extras
+
+- **👥 Teams:** the host turns on Red vs Blue. Teammates share land, so they can't steal from or cut each other, and team scores are added up.
+- **⚡ Power-ups (GPS games):** boxes appear on the map every ~45 s. Walk onto one to grab it.
+  - 🛡️ **Shield** (60 s): your land can't be stolen and your trail can't be cut.
+  - 💣 **Land bomb:** instantly claims a 5×5 block around it.
+- **⭐ Golden flags (QR games):** about one flag in four is worth 3 points.
+- **💬 Chat & reactions:** room chat with a word filter, and emoji reactions that float above your avatar. The host can switch chat off.
+- **🔊 Sounds:** captures, steals, cuts, power-ups, the countdown and the winner. Mute with the 🔊 button.
+- **🏅 Progress:** XP and levels, 12 badges, match history, and an all-time leaderboard.
+- **📣 Sharing:** link previews for WhatsApp, Instagram and similar apps; an invite QR code and link (tap the room code); and a recap picture after each game.
+
 ## 📷 QR-code flag mode (no GPS needed)
 
 Great for kids with Wi-Fi iPads, or for playing in a yard.
