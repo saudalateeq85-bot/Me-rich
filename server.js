@@ -120,7 +120,8 @@ io.on('connection', (socket) => {
     code = String(code || '').toUpperCase();
     for (const r of socket.rooms) if (r.startsWith('room-')) socket.leave(r);
     const room = await store.getRoom(code).catch(() => null);
-    if (!room || !room.players[socket.data.username]) return typeof cb === 'function' && cb({ error: 'Not in room' });
+    const allowed = room && (room.players[socket.data.username] || (room.watchers && room.watchers[socket.data.username]));
+    if (!allowed) return typeof cb === 'function' && cb({ error: 'Not in room' });
     socket.join('room-' + code);
     socket.data.code = code;
     if (typeof cb === 'function') cb({ ok: true });

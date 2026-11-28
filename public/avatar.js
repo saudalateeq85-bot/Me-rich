@@ -8,22 +8,28 @@
     hairColor: ['#1b1b1b', '#5a3825', '#a0522d', '#e8c170', '#d9480f', '#9b9b9b', '#7b2cbf'],
     eyes: ['dots', 'happy', 'wink', 'sleepy', 'cool'],
     mouth: ['smile', 'grin', 'open', 'flat', 'tongue'],
-    hat: ['none', 'cap', 'crown', 'beanie', 'party', 'headphones'],
+    hat: ['none', 'cap', 'crown', 'beanie', 'party', 'headphones', 'wizard', 'viking', 'ninja', 'halo'],
+    pet: ['none', 'cat', 'dog', 'dragon'],
   };
 
   const LABELS = {
     skin: 'Skin', color: 'Team color', hair: 'Hair', hairColor: 'Hair color',
-    eyes: 'Eyes', mouth: 'Mouth', hat: 'Hat',
+    eyes: 'Eyes', mouth: 'Mouth', hat: 'Hat', pet: 'Pet',
   };
 
   function defaults() {
     return { skin: OPTIONS.skin[1], color: OPTIONS.color[6], hair: 'short',
-             hairColor: OPTIONS.hairColor[1], eyes: 'dots', mouth: 'smile', hat: 'none' };
+             hairColor: OPTIONS.hairColor[1], eyes: 'dots', mouth: 'smile', hat: 'none', pet: 'none' };
   }
 
-  function random() {
+  // allowed(key, value) can hide locked items (e.g. items unlocked by level).
+  function random(allowed) {
     const a = {};
-    for (const k of Object.keys(OPTIONS)) a[k] = OPTIONS[k][Math.floor(Math.random() * OPTIONS[k].length)];
+    for (const k of Object.keys(OPTIONS)) {
+      const vals = OPTIONS[k].filter((v) => !allowed || allowed(k, v));
+      a[k] = vals[Math.floor(Math.random() * vals.length)];
+    }
+    if (Math.random() < 0.5) a.pet = 'none';
     return a;
   }
 
@@ -100,6 +106,36 @@
         `<path d="M44 13 L56 13 M41 20 L59 20" stroke="#fff" stroke-width="2.5"/><circle cx="50" cy="1" r="4" fill="#fcbf49"/>`;
       case 'headphones': return `<path d="M24 44 Q24 14 50 14 Q76 14 76 44" fill="none" stroke="#222" stroke-width="5"/>` +
         `<rect x="18" y="38" width="11" height="17" rx="5" fill="${c}"/><rect x="71" y="38" width="11" height="17" rx="5" fill="${c}"/>`;
+      case 'wizard': return `<path d="M30 30 L52 -4 L70 30 Z" fill="#5a3e9b"/>` +
+        `<ellipse cx="50" cy="30" rx="27" ry="6" fill="#47307d"/>` +
+        `<path d="M48 10 l2 -5 l2 5 l5 0 l-4 3 l2 5 l-5 -3 l-5 3 l2 -5 l-4 -3 Z" fill="#fcbf49"/><circle cx="60" cy="22" r="2" fill="#fcbf49"/>`;
+      case 'viking': return `<path d="M17 32 Q8 20 12 6 Q18 22 27 26 Z" fill="#f4ecd8" stroke="#b9ab8c" stroke-width="1.5"/>` +
+        `<path d="M83 32 Q92 20 88 6 Q82 22 73 26 Z" fill="#f4ecd8" stroke="#b9ab8c" stroke-width="1.5"/>` +
+        `<path d="M24 36 Q24 12 50 12 Q76 12 76 36 Z" fill="#8d99ae"/><rect x="23" y="31" width="54" height="7" rx="3" fill="#5c677d"/>` +
+        `<rect x="47" y="12" width="6" height="24" fill="#5c677d"/>`;
+      case 'ninja': return `<rect x="24" y="27" width="52" height="9" rx="3" fill="${c}"/>` +
+        `<path d="M74 30 Q86 26 90 34 Q84 33 80 38 Z" fill="${dark}"/><path d="M74 33 Q84 38 86 46 Q80 42 75 40 Z" fill="${c}"/>`;
+      case 'halo': return `<ellipse cx="50" cy="12" rx="17" ry="5" fill="none" stroke="#ffd60a" stroke-width="3.5"/>` +
+        `<ellipse cx="50" cy="12" rx="17" ry="5" fill="none" stroke="#fff3a6" stroke-width="1" opacity=".8"/>`;
+      default: return '';
+    }
+  }
+
+  // A little pet sitting in the bottom-right corner.
+  function pet(a) {
+    switch (a.pet) {
+      case 'cat': return `<g transform="translate(58 64)">` +
+        `<path d="M3 8 L5 -2 L11 5 Z M25 8 L23 -2 L17 5 Z" fill="#f28c28"/><circle cx="14" cy="13" r="11" fill="#f4a259"/>` +
+        `<circle cx="10" cy="12" r="1.8" fill="#222"/><circle cx="18" cy="12" r="1.8" fill="#222"/><path d="M12 17 Q14 19 16 17" stroke="#222" stroke-width="1.3" fill="none"/>` +
+        `<path d="M2 15 L8 15 M20 15 L26 15" stroke="#7a4a1d" stroke-width="1"/></g>`;
+      case 'dog': return `<g transform="translate(58 64)">` +
+        `<circle cx="14" cy="13" r="11" fill="#c08552"/><ellipse cx="4" cy="12" rx="4" ry="8" fill="#7a4a2a"/><ellipse cx="24" cy="12" rx="4" ry="8" fill="#7a4a2a"/>` +
+        `<circle cx="10" cy="11" r="1.8" fill="#222"/><circle cx="18" cy="11" r="1.8" fill="#222"/><ellipse cx="14" cy="16" rx="3" ry="2.2" fill="#222"/>` +
+        `<path d="M14 18 L14 21" stroke="#222" stroke-width="1.2"/></g>`;
+      case 'dragon': return `<g transform="translate(56 62)">` +
+        `<path d="M6 6 L9 -3 L12 5 L16 -4 L19 5 L23 -2 L24 8 Z" fill="#2a9d8f"/><circle cx="16" cy="15" r="12" fill="#52b788"/>` +
+        `<ellipse cx="16" cy="21" rx="8" ry="4" fill="#b7e4c7"/><circle cx="11" cy="13" r="2.4" fill="#fff"/><circle cx="21" cy="13" r="2.4" fill="#fff"/>` +
+        `<circle cx="11.5" cy="13.5" r="1.3" fill="#222"/><circle cx="21.5" cy="13.5" r="1.3" fill="#222"/><circle cx="13" cy="20" r="1" fill="#2d6a4f"/><circle cx="19" cy="20" r="1" fill="#2d6a4f"/></g>`;
       default: return '';
     }
   }
@@ -113,7 +149,7 @@
       `<path d="M42 70 L50 79 L58 70" fill="${shade(a.color, -35)}"/>` +
       `<circle cx="50" cy="44" r="24" fill="${a.skin}"/>` +
       `<circle cx="36" cy="51" r="4" fill="#ff8fa3" opacity=".35"/><circle cx="64" cy="51" r="4" fill="#ff8fa3" opacity=".35"/>` +
-      eyes(a.eyes) + mouth(a.mouth) + hairTop(a) + hat(a) +
+      eyes(a.eyes) + mouth(a.mouth) + hairTop(a) + hat(a) + pet(a) +
       `</svg>`;
   }
 

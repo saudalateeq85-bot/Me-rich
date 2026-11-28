@@ -327,3 +327,40 @@ a { color: var(--accent); }
 .reactions button { font-size: 22px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; width: 40px; height: 40px; cursor: pointer; padding: 0; }
 .chat-form { display: flex; gap: 8px; padding: 8px 12px 12px; }
 .chat-form input { margin: 0; }
+
+/* ---------- locked avatar items */
+.opt.locked { opacity: .45; border-style: dashed; }
+
+/* ---------- daily challenges */
+.daily { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 12px; }
+.daily-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 14px; }
+.daily-head .muted { font-size: 12px; }
+.challenge { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.challenge:first-of-type { border-top: 0; }
+.ch-icon { font-size: 20px; width: 26px; text-align: center; flex: none; }
+.ch-main { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; }
+.ch-bar { display: block; height: 6px; background: var(--bg); border-radius: 999px; margin-top: 5px; overflow: hidden; }
+.ch-bar span { display: block; height: 100%; background: var(--good); border-radius: 999px; }
+.ch-side { flex: none; text-align: right; font: 700 14px Fredoka, sans-serif; display: flex; flex-direction: column; }
+.ch-side small { color: var(--accent); font: 600 11px Inter, sans-serif; }
+.challenge.done .ch-main { color: var(--muted); text-decoration: line-through; }
+
+/* ---------- 3·2·1 countdown & confetti */
+.countdown { position: fixed; inset: 0; z-index: 990; display: grid; place-items: center; pointer-events: none;
+  font: 700 min(38vw, 240px) Fredoka, sans-serif; color: var(--accent); text-shadow: 0 8px 40px rgba(0, 0, 0, .6); }
+.countdown.pop { animation: cdpop .8s ease-out; }
+@keyframes cdpop { 0% { transform: scale(.3); opacity: 0; } 30% { transform: scale(1.1); opacity: 1; } 100% { transform: scale(1); opacity: .9; } }
+.confetti { position: fixed; inset: 0; z-index: 995; pointer-events: none; }
+
+/* ---------- join row with watch button */
+.join-row #watch-btn { flex: none; }
+@media (max-width: 380px) { .join-row { flex-wrap: wrap; } .join-row input { flex-basis: 100%; } .join-row .btn { flex: 1; } }
+
+/* ---------- watch / big-screen mode */
+body.watching .dpad, body.watching #locate-btn { display: none !important; }
+body.watching .player { padding: 10px 14px; }
+body.watching .player .pname, body.watching .player .pscore { font-size: 18px; }
+@media (min-width: 820px) {
+  body.watching:not(.qr-mode) .sheet { left: auto; right: 16px; top: 80px; bottom: 16px; width: 400px; max-height: none; }
+}
+@media (min-width: 820px) { body.watching:not(.qr-mode) #map { right: 432px; } }

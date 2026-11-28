@@ -15,6 +15,55 @@
     { id: 'team-player', icon: '🤝', name: 'Team player', desc: 'Win a team game', test: (t) => t.teamWins >= 1 },
   ];
 
+  // Avatar items unlocked by level.
+  const UNLOCKS = { hat: { wizard: 3, viking: 5, ninja: 7, halo: 10 }, pet: { cat: 2, dog: 4, dragon: 8 } };
+  const unlockLevel = (key, value) => (UNLOCKS[key] && UNLOCKS[key][value]) || 0;
+  const isUnlocked = (key, value, xp) => unlockLevel(key, value) <= levelFor(xp || 0);
+  // Swap any locked item for the default (used by the server so saved avatars stay fair).
+  function lockAvatar(avatar, xp, defaults) {
+    const out = { ...avatar };
+    for (const k of Object.keys(UNLOCKS)) if (!isUnlocked(k, out[k], xp)) out[k] = defaults[k];
+    return out;
+  }
+
+  // ---------------------------------------------------------------- daily challenges
+  // Each day everyone gets the same 3 challenges (picked from the date).
+  const CHALLENGES = [
+    { id: 'play2', icon: '🎮', text: 'Play 2 games', metric: 'games', goal: 2, xp: 20 },
+    { id: 'win1', icon: '🏆', text: 'Win a game', metric: 'wins', goal: 1, xp: 30 },
+    { id: 'steal3', icon: '⚔️', text: 'Steal 3 times', metric: 'steals', goal: 3, xp: 25 },
+    { id: 'cut1', icon: '✂️', text: 'Cut someone’s trail', metric: 'cuts', goal: 1, xp: 25 },
+    { id: 'power2', icon: '⚡', text: 'Grab 2 power-ups', metric: 'powerups', goal: 2, xp: 25 },
+    { id: 'flags5', icon: '🚩', text: 'Capture 5 QR flags', metric: 'flags', goal: 5, xp: 25 },
+    { id: 'cells50', icon: '🟩', text: 'Capture 50 land squares', metric: 'cells', goal: 50, xp: 25 },
+    { id: 'team1', icon: '🤝', text: 'Play a team game', metric: 'teamGames', goal: 1, xp: 15 },
+    { id: 'loop20', icon: '🌀', text: 'Capture 20+ squares in one loop', metric: 'bigLoops', goal: 1, xp: 30 },
+  ];
+  const today = (at) => new Date(at || Date.now()).toISOString().slice(0, 10);
+  function dailyFor(date) {
+    let h = 0;
+    for (const ch of date) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const pool = CHALLENGES.slice(), picked = [];
+    while (picked.length < 3) {
+      h = (h * 1103515245 + 12345) >>> 0;
+      picked.push(pool.splice(h % pool.length, 1)[0]);
+    }
+    return picked;
+  }
+  function metricsOf(result) {
+    const s = result.stats || {};
+    return {
+      games: 1, wins: result.won ? 1 : 0, steals: s.steals || 0, cuts: s.cuts || 0, powerups: s.powerups || 0,
+      flags: result.mode === 'qr' ? s.captures || 0 : 0, cells: result.mode === 'qr' ? 0 : s.captures || 0,
+      teamGames: result.team ? 1 : 0, bigLoops: (s.bestLoop || 0) >= 20 ? 1 : 0,
+    };
+  }
+  // Today's challenges with this profile's progress.
+  function dailyStatus(profile, at) {
+    const date = today(at), d = profile && profile.daily && profile.daily.date === date ? profile.daily : { progress: {}, done: [] };
+    return dailyFor(date).map((c) => ({ ...c, have: Math.min(c.goal, d.progress[c.id] || 0), done: d.done.includes(c.id) }));
+  }
+
   // XP for one finished game. result: { won, score, mode, team, stats: { captures, steals, cuts, powerups } }
   function xpFor(result) {
     const s = (result && result.stats) || {};
@@ -49,8 +98,20 @@
     if (result.mode === 'qr') totals.flags += s.captures || 0; else totals.cells += s.captures || 0;
     totals.bestLoop = Math.max(totals.bestLoop, s.bestLoop || 0);
     if (result.won && result.team) totals.teamWins++;
-    const gained = xpFor(result);
+    // Daily challenges
+    const date = today(result.at);
+    const daily = p.daily && p.daily.date === date ? { date, progress: { ...p.daily.progress }, done: [...p.daily.done] } : { date, progress: {}, done: [] };
+    const m = metricsOf(result), completed = [];
+    for (const c of dailyFor(date)) {
+      daily.progress[c.id] = (daily.progress[c.id] || 0) + (m[c.metric] || 0);
+      if (!daily.done.includes(c.id) && daily.progress[c.id] >= c.goal) { daily.done.push(c.id); completed.push(c); }
+    }
+    const gained = xpFor(result) + completed.reduce((n, c) => n + c.xp, 0);
     const xp = (p.xp || 0) + gained;
+    const unlockedNow = [];
+    for (const [key, items] of Object.entries(UNLOCKS)) {
+      for (const [value, lvl] of Object.entries(items)) if (lvl > levelFor(p.xp || 0) && lvl <= levelFor(xp)) unlockedNow.push({ key, value, level: lvl });
+    }
     const had = new Set(p.badges || []);
     const badges = BADGES.filter((b) => had.has(b.id) || b.test(totals)).map((b) => b.id);
     const newBadges = badges.filter((id) => !had.has(id));
@@ -58,14 +119,15 @@
                     players: result.players, score: result.score, won: !!result.won, team: result.team || null, xp: gained };
     const history = [entry, ...(p.history || [])].slice(0, 15);
     return {
-      fields: { games: totals.games, wins: totals.wins, xp, totals, badges, history },
-      gained, newBadges, levelUp: levelFor(xp) > levelFor(p.xp || 0),
+      fields: { games: totals.games, wins: totals.wins, xp, totals, badges, history, daily },
+      gained, newBadges, completed, unlockedNow, levelUp: levelFor(xp) > levelFor(p.xp || 0),
     };
   }
 
   const badge = (id) => BADGES.find((b) => b.id === id);
 
-  const Progress = { BADGES, xpFor, levelFor, levelInfo, applyResult, badge };
+  const Progress = { BADGES, UNLOCKS, CHALLENGES, xpFor, levelFor, levelInfo, applyResult, badge,
+    unlockLevel, isUnlocked, lockAvatar, dailyFor, dailyStatus, today };
   if (typeof module !== 'undefined' && module.exports) module.exports = Progress;
   else root.Progress = Progress;
 })(this);

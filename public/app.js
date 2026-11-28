@@ -167,7 +167,8 @@
     if (!code) return;
     try {
       await connect();
-      const r = await act('join', { code });
+      const asWatcher = !flag && !join && store.get('lg_watch') === '1';
+      const r = await act(asWatcher ? 'watch' : 'join', { code });
       if (r.error) { store.del('lg_room'); if (flag || join) toast('❌ ' + r.error, 5000); return; }
       startRoom(r.room);
       if (flag) {
@@ -197,17 +198,22 @@
       const g = document.createElement('div');
       g.className = 'opt-group';
       const isColor = values[0].startsWith('#');
-      g.innerHTML = `<div class="opt-label">${Avatar.LABELS[key]}</div><div class="opt-list">${values.map((v) =>
-        `<button class="opt ${isColor ? 'swatch' : ''} ${draft[key] === v ? 'selected' : ''}" data-k="${key}" data-v="${v}"
-          ${isColor ? `style="background:${v}" aria-label="${v}"` : ''}>${isColor ? '' : esc(v)}</button>`).join('')}</div>`;
+      g.innerHTML = `<div class="opt-label">${Avatar.LABELS[key]}</div><div class="opt-list">${values.map((v) => {
+        const need = Progress.unlockLevel(key, v), locked = need && !Progress.isUnlocked(key, v, me.xp);
+        return `<button class="opt ${isColor ? 'swatch' : ''} ${draft[key] === v ? 'selected' : ''} ${locked ? 'locked' : ''}" data-k="${key}" data-v="${v}"
+          ${locked ? `data-need="${need}"` : ''} ${isColor ? `style="background:${v}" aria-label="${v}"` : ''}>${isColor ? '' : esc(v)}${locked ? ` 🔒${need}` : ''}</button>`;
+      }).join('')}</div>`;
       wrap.appendChild(g);
     }
     wrap.querySelectorAll('.opt').forEach((b) => {
-      b.onclick = () => { draft[b.dataset.k] = b.dataset.v; $('#avatar-msg').textContent = ''; renderAvatarEditor(); };
+      b.onclick = () => {
+        if (b.dataset.need) { toast(`🔒 Reach level ${b.dataset.need} to unlock the ${b.dataset.v}! Play games to earn XP.`, 3500); return; }
+        draft[b.dataset.k] = b.dataset.v; $('#avatar-msg').textContent = ''; renderAvatarEditor();
+      };
     });
   }
 
-  $('#avatar-random').onclick = () => { draft = Avatar.random(); renderAvatarEditor(); };
+  $('#avatar-random').onclick = () => { draft = Avatar.random((k, v) => Progress.isUnlocked(k, v, me.xp)); renderAvatarEditor(); };
   $('#avatar-save').onclick = async () => {
     try {
       const data = await api('/api/avatar', { avatar: draft });
@@ -244,6 +250,17 @@
     await saveDraftIfChanged();
     const r = await act('join', { code });
     if (r.error) { $('#join-error').textContent = r.error; return; }
+    startRoom(r.room);
+  };
+
+  $('#watch-btn').onclick = async () => {
+    $('#join-error').textContent = '';
+    const code = $('#join-code').value.trim().toUpperCase();
+    if (code.length !== 5) { $('#join-error').textContent = 'Type the room code first, then tap Watch'; return; }
+    try { await connect(); } catch (err) { $('#join-error').textContent = err.message; return; }
+    const r = await act('watch', { code });
+    if (r.error) { $('#join-error').textContent = r.error; return; }
+    store.set('lg_watch', '1');
     startRoom(r.room);
   };
 
@@ -290,6 +307,10 @@
     toast(e.text);
     const mine = me && e.who === me.username;
     const hitMe = me && (e.victim === me.username || (e.victims || []).includes(me.username));
+    try { // 📳 buzz on phones that support it
+      if (hitMe) navigator.vibrate && navigator.vibrate([250, 80, 250]);
+      else if (mine && e.type !== 'powerup-spawn') navigator.vibrate && navigator.vibrate([40, 50, 40]);
+    } catch { /* ignore */ }
     if (e.type === 'capture') Sounds.play(mine ? (e.cells >= 30 ? 'bigCapture' : 'capture') : hitMe ? 'lost' : 'pop');
     else if (e.type === 'steal') Sounds.play(mine ? 'steal' : hitMe ? 'lost' : 'pop');
     else if (e.type === 'cut') Sounds.play(mine ? 'cut' : hitMe ? 'lost' : 'pop');
@@ -508,7 +529,7 @@
     const p = me && playerMap.get(me.username);
     if (p) updateMarker(p);
     const pos = myPos();
-    if (!pos || !room) return;
+    if (!pos || !room || watching) return;
     // In GPS mode, skip readings that are too inaccurate to trust.
     if (mode === 'gps' && gpsAcc > Math.max(40, area ? area.cellSize * 2 : 40)) return;
     const now = Date.now();
@@ -633,7 +654,9 @@
     mode = 'gps'; simPos = null;
     $('#dpad').classList.add('hidden');
     $('#results').classList.add('hidden');
-    document.body.classList.remove('qr-mode');
+    document.body.classList.remove('qr-mode', 'watching');
+    store.del('lg_watch');
+    watching = false;
     Scanner.close();
     for (const h of puMarkers.values()) h.remove();
     puMarkers.clear();
@@ -661,7 +684,7 @@
 
   $('#sheet-handle').onclick = () => $('#sheet').classList.toggle('collapsed');
 
-  let boardVersion = null, clockOffset = 0;
+  let boardVersion = null, clockOffset = 0, watching = false;
 
   // data is either the full room (data.full: land + grid) or a light update (players, phase…).
   function onRoom(data) {
@@ -714,14 +737,19 @@
 
     // QR flag games don't use location or the map at all.
     const qr = data.mode === 'qr';
+    const wasWatching = watching;
+    watching = !data.players.some((p) => p.username === me.username);
+    if (watching !== wasWatching && map) setTimeout(() => { map.resize(); if (area) map.fitPoints(area.polygon); }, 60);
+    if (!watching) store.del('lg_watch');
     document.body.classList.toggle('qr-mode', qr);
-    // Ask for location only once a GPS game needs it (or if it was already allowed).
-    if (!qr && (data.phase !== 'lobby' || geoAllowed)) startGps();
+    document.body.classList.toggle('watching', watching);
+    // Ask for location only once a GPS game needs it (or if it was already allowed). Watchers never share it.
+    if (!qr && !watching && (data.phase !== 'lobby' || geoAllowed)) startGps();
     flagsAt = Date.now();
     keepAwake(data.phase === 'playing' || !!rec);
     renderPowerups();
     if (prevPhase && prevPhase !== data.phase) {
-      if (data.phase === 'playing') Sounds.play('start');
+      if (data.phase === 'playing') countdown();
       if (data.phase === 'ended' && data.results) {
         const mine = data.results.ranking.find((r) => r.username === me.username);
         Sounds.play(mine && mine.won ? 'win' : 'end');
@@ -738,6 +766,21 @@
     renderFlagsBoard();
     renderPlayers();
     renderResults(prevPhase !== data.phase);
+  }
+
+  // 3 · 2 · 1 · GO!
+  function countdown() {
+    const el = document.createElement('div');
+    el.className = 'countdown';
+    document.body.appendChild(el);
+    const steps = ['3', '2', '1', 'GO!'];
+    steps.forEach((txt, i) => setTimeout(() => {
+      el.textContent = txt;
+      el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+      Sounds.play(i < 3 ? 'tick' : 'start');
+      try { navigator.vibrate && navigator.vibrate(i < 3 ? 30 : 120); } catch { /* ignore */ }
+    }, i * 800));
+    setTimeout(() => el.remove(), steps.length * 800 + 400);
   }
 
   // Power-up boxes on the map (GPS games).
@@ -794,7 +837,7 @@
     const isHost = room.host === me.username;
     const key = [room.phase, isHost, room.host, JSON.stringify(room.settings), mode, room.video && room.video.v, !!recordedVideo,
       room.mode, (room.flags || []).map((f) => f.name).join('\u0001'),
-      room.players.map((p) => p.username + ':' + (p.team || '')).join(',')].join('|');
+      room.players.map((p) => p.username + ':' + (p.team || '')).join(','), watching].join('|');
     if (key === panelKey && !force) { updateGpsStatus(); return; }
     panelKey = key;
     const s = room.settings;
@@ -808,7 +851,9 @@
         <button class="btn ${room.mode !== 'qr' ? 'primary' : ''}" id="pick-gps">🏃 Run with GPS</button>
         <button class="btn ${room.mode === 'qr' ? 'primary' : ''}" id="pick-qr">📷 QR-code flags</button>
       </div>` : '';
-    if (room.mode === 'qr') {
+    if (watching) {
+      html = tvPanel();
+    } else if (room.mode === 'qr') {
       html = modeSwitch + qrPanel(isHost, host, durationSel);
     } else if (room.phase === 'lobby') {
       if (isHost) {
@@ -860,7 +905,7 @@
         ${isHost ? `<div class="row"><button class="btn primary" id="again">Play again</button><button class="btn" id="new-area">New area</button></div>`
                  : `<p class="muted">Waiting for ${host} to start another round…</p>`}`;
     }
-    if (room.phase === 'lobby' || room.phase === 'claiming') {
+    if (!watching && (room.phase === 'lobby' || room.phase === 'claiming')) {
       html += (isHost ? hostToggles() : '') + teamBox();
     }
     if (room.phase !== 'lobby' && area) {
@@ -873,6 +918,16 @@
     renderFlagsBoard();
     updateGpsStatus();
     drawDraft();
+  }
+
+  // ------------------------------------------------------------ watch / big-screen mode
+  function tvPanel() {
+    const phase = { lobby: '⏳ Setting up the game…', claiming: '📍 Players are picking their starting land', playing: '🏁 Game on!', ended: '🏁 Game over' }[room.phase];
+    return `<p class="phase-title">📺 Watching ${esc(room.code)}</p>
+      <p class="phase-sub">${phase} · ${room.players.length} player${room.players.length === 1 ? '' : 's'}</p>
+      ${room.mode === 'qr' && room.phase !== 'lobby' ? '<div id="flags-board"></div>' : ''}
+      ${room.phase === 'ended' ? '<button class="btn" id="show-results" style="width:100%;margin:6px 0">Show results</button>' : ''}
+      ${room.phase !== 'playing' ? '<button class="btn primary" id="tv-join" style="width:100%;margin-top:6px">🙋 Join the game instead</button>' : ''}`;
   }
 
   // ------------------------------------------------------------ teams & options
@@ -1035,6 +1090,13 @@
     on('mode-sim', () => setMode('sim'));
     on('show-results', () => renderResults(true));
 
+    on('tv-join', async () => {
+      const r = await act('join');
+      if (r.error) return toast(r.error);
+      store.del('lg_watch');
+      onRoom(r.room);
+    });
+
     // Options & teams
     const opt = async (key, val) => { const r = await act('settings', { [key]: val }); if (r.error) toast(r.error); };
     const t1 = $('#opt-teams'); if (t1) t1.onchange = () => opt('teams', t1.checked);
@@ -1105,6 +1167,31 @@
     $('#close-results').onclick = () => el.classList.add('hidden');
     $('#share-recap').onclick = shareRecap;
     if (lastProgress && lastProgress.gameId === R.gameId) showMyResult(lastProgress.out);
+    const mineR = idx >= 0 && R.ranking[idx];
+    if (mineR && mineR.won) confetti();
+  }
+
+  // 🎉 A quick confetti burst for winners.
+  function confetti() {
+    const c = document.createElement('canvas');
+    c.className = 'confetti';
+    c.width = innerWidth; c.height = innerHeight;
+    document.body.appendChild(c);
+    const x = c.getContext('2d');
+    const colors = ['#ffcc33', '#e63946', '#3a86ff', '#06d6a0', '#c77dff', '#f77f00'];
+    const bits = Array.from({ length: 160 }, () => ({
+      x: c.width / 2 + (Math.random() - 0.5) * 120, y: c.height * 0.35, vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 14 - 4,
+      r: 4 + Math.random() * 5, a: Math.random() * 6, va: (Math.random() - 0.5) * 0.4, col: colors[Math.floor(Math.random() * colors.length)],
+    }));
+    const t0 = performance.now();
+    (function frame(t) {
+      x.clearRect(0, 0, c.width, c.height);
+      for (const b of bits) {
+        b.vy += 0.35; b.x += b.vx; b.y += b.vy; b.a += b.va; b.vx *= 0.99;
+        x.save(); x.translate(b.x, b.y); x.rotate(b.a); x.fillStyle = b.col; x.fillRect(-b.r, -b.r / 2, b.r * 2, b.r); x.restore();
+      }
+      if (t - t0 < 3200) requestAnimationFrame(frame); else c.remove();
+    })(t0);
   }
 
   // Add this game to my profile: XP, badges, history.
@@ -1128,7 +1215,9 @@
     if (!el) return;
     const li = Progress.levelInfo(me.xp || 0);
     el.innerHTML = `<b>+${out.gained} XP</b> · Level ${li.level}${out.levelUp ? ' <span class="levelup">⬆️ Level up!</span>' : ''}
-      ${out.newBadges.map((id) => { const b = Progress.badge(id); return `<div class="new-badge">${b.icon} New badge: <b>${esc(b.name)}</b> — ${esc(b.desc)}</div>`; }).join('')}`;
+      ${out.newBadges.map((id) => { const b = Progress.badge(id); return `<div class="new-badge">${b.icon} New badge: <b>${esc(b.name)}</b> — ${esc(b.desc)}</div>`; }).join('')}
+      ${(out.completed || []).map((c) => `<div class="new-badge">📅 Challenge done: <b>${esc(c.text)}</b> +${c.xp} XP</div>`).join('')}
+      ${(out.unlockedNow || []).map((u) => `<div class="new-badge">🎁 Unlocked: <b>${esc(u.value)}</b> ${u.key === 'pet' ? 'pet' : 'hat'}! Try it on your avatar.</div>`).join('')}`;
   }
 
   // ------------------------------------------------------------ pop-up window
@@ -1149,6 +1238,12 @@
         <div class="xpbar"><div style="width:${Math.max(3, Math.round(li.progress * 100))}%"></div></div>
         <span class="muted xp">${li.xp} / ${li.to} XP</span></div>
       <div class="badges">${Progress.BADGES.map((b) => `<button type="button" class="badge ${have.has(b.id) ? 'got' : ''}" data-badge="${b.id}" aria-label="${esc(b.name)}">${b.icon}</button>`).join('')}</div>
+      <div class="daily"><div class="daily-head"><b>📅 Today’s challenges</b><span class="muted">new ones every day</span></div>
+        ${Progress.dailyStatus(me).map((c) => `<div class="challenge ${c.done ? 'done' : ''}">
+          <span class="ch-icon">${c.done ? '✅' : c.icon}</span>
+          <span class="ch-main">${esc(c.text)}<span class="ch-bar"><span style="width:${Math.round((c.have / c.goal) * 100)}%"></span></span></span>
+          <span class="ch-side">${c.done ? 'Done!' : `${c.have}/${c.goal}`}<small>+${c.xp} XP</small></span></div>`).join('')}
+      </div>
       <div class="row" style="margin-bottom:14px"><button class="btn small" id="history-btn">📜 Match history</button><button class="btn small" id="leaderboard-btn">🏆 Leaderboard</button></div>`;
     document.querySelectorAll('[data-badge]').forEach((b) => {
       b.onclick = () => { const x = Progress.badge(b.dataset.badge); toast(`${x.icon} ${x.name} — ${x.desc}${have.has(x.id) ? ' ✅' : ''}`, 3500); };

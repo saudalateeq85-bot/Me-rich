@@ -30,6 +30,10 @@ A real-life running game for you and your friends. The host draws the play area 
 - **💬 Chat & reactions:** room chat with a word filter, and emoji reactions that float above your avatar. The host can switch chat off.
 - **🔊 Sounds:** captures, steals, cuts, power-ups, the countdown and the winner. Mute with the 🔊 button.
 - **🏅 Progress:** XP and levels, 12 badges, match history, and an all-time leaderboard.
+- **🎁 Unlockable avatar items:** new hats (🧙 wizard Lv 3, ⚔️ viking Lv 5, 🥷 ninja Lv 7, 😇 halo Lv 10) and pets (🐱 cat Lv 2, 🐶 dog Lv 4, 🐲 dragon Lv 8). The server enforces the unlock levels.
+- **📅 Daily challenges:** three a day (the same for everyone), each worth bonus XP.
+- **📺 Watch mode:** tap **👀 Watch** with a room code to follow a game on a big screen without playing or sharing location.
+- **🎉 Game feel:** a 3‑2‑1‑GO countdown, confetti for winners, and vibration on captures and steals (on phones that support it).
 - **📣 Sharing:** link previews for WhatsApp, Instagram and similar apps; an invite QR code and link (tap the room code); and a recap picture after each game.
 
 ## 📷 QR-code flag mode (no GPS needed)
