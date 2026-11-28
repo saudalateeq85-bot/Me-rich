@@ -7,6 +7,12 @@
     layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#18233b' } }],
   };
 
+  // MapLibre ships as an ES module; load it the first time a 3D view opens.
+  let libPromise = null;
+  const loadLib = () => (libPromise ||= import('/vendor/maplibre/maplibre-gl.mjs')
+    .then((m) => (m.Map ? m : m.default))
+    .catch((e) => { libPromise = null; throw e; }));
+
   let stylePromise = null;
   function loadStyle() {
     // Use the real 3D city map if it loads quickly, otherwise a plain background.
@@ -86,8 +92,7 @@
     });
 
     try {
-      if (typeof maplibregl === 'undefined') throw new Error('3D library missing');
-      const style = await loadStyle();
+      const [maplibregl, style] = await Promise.all([loadLib(), loadStyle()]);
       if (style === BLANK_STYLE) {
         const m = el.querySelector('.p3d-msg');
         m.textContent = 'Showing a simple 3D view (the 3D city map couldn’t load).';

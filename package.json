@@ -15,7 +15,7 @@
     "@supabase/supabase-js": "^2.119.2",
     "express": "^4.21.2",
     "leaflet": "^1.9.4",
-    "maplibre-gl": "^4.7.1",
+    "maplibre-gl": "^6.20.0",
     "pg": "^8.23.1",
     "socket.io": "^4.8.1"
   }
