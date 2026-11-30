@@ -439,3 +439,9 @@ body.paused #map { filter: grayscale(.7) brightness(.8); }
 .streak-badge { border-color: #ff6b00; color: #ffb37a; }
 .rank-ic { font-size: 15px; }
 .lb-tabs { margin: 6px 0 10px; }
+
+/* location help */
+.loc-steps { margin: 6px 0 0; padding-inline-start: 22px; text-align: start; }
+.loc-steps li { margin: 6px 0; line-height: 1.45; }
+.loc-warn { background: rgba(255, 204, 51, .12); border: 1px solid rgba(255, 204, 51, .4); border-radius: 12px; padding: 10px 12px; text-align: start; }
+.gps-status .linklike { color: inherit; font-weight: 700; margin-inline-start: 4px; }

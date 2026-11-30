@@ -501,6 +501,12 @@
     if (!room) return;
     const isHost = room.host === me.username;
     if (room.phase === 'lobby' && isHost) {
+      // Zoomed out too far to see streets? The first tap zooms in there instead of adding a corner.
+      if (!draftPts.length && (map.getZoom() || 0) < 14) {
+        map.setView([lat, lng], Math.min(17, Math.max(14, (map.getZoom() || 3) + 5)));
+        toast('Zoomed in — keep tapping to zoom closer, or search your place. Then tap each corner.', 5000);
+        return;
+      }
       draftPts.push([lat, lng]);
       drawDraft();
     } else if (room.phase === 'claiming') {
@@ -553,7 +559,13 @@
     const el = $('#gps-status');
     if (!el) return;
     if (mode === 'sim') { el.className = 'gps-status'; el.textContent = '🎮 Test mode: use the arrows or keyboard to move.'; return; }
-    if (gpsError) { el.className = 'gps-status bad'; el.textContent = '⚠️ ' + gpsError; return; }
+    el.onclick = null;
+    if (gpsError) {
+      el.className = 'gps-status bad';
+      el.innerHTML = `⚠️ <span>${esc(gpsError)}</span> <button type="button" class="linklike">Fix it</button>`;
+      el.querySelector('button').onclick = () => showLocationHelp(gpsError.startsWith('Location blocked') ? 'blocked' : 'none');
+      return;
+    }
     if (!gpsPos) { el.className = 'gps-status'; el.textContent = '📡 Finding your location…'; return; }
     const good = gpsAcc <= Math.max(25, area ? area.cellSize : 25);
     el.className = 'gps-status ' + (good ? 'good' : 'bad');
@@ -976,6 +988,7 @@
           <p class="phase-sub">Go to the place you want to play, press Walk to draw and walk or run around its edge — your path draws the map. Or tap corners on the map.</p>
           <button class="btn primary big" id="rec-start" style="margin-bottom:8px">🚶 Walk to draw the map</button>
           <label class="toggle"><input type="checkbox" id="rec-film"> 📹 Also film a video while walking</label>
+          <p style="margin:2px 0 10px"><button type="button" class="linklike" id="loc-help">📍 Location not working?</button></p>
           ${savedAreasBox()}
           <form id="search-form" class="join-row" style="margin-bottom:10px"><input id="search-q" placeholder="Search a place…" style="letter-spacing:0;text-align:left;font-weight:500;text-transform:none"><button class="btn" type="submit">🔍</button></form>
           <div class="setting">
@@ -1237,6 +1250,7 @@
       previewAndConfirm();
     });
     on('rec-start', () => startRecording({ camera: !!($('#rec-film') || {}).checked }));
+    on('loc-help', () => showLocationHelp('ask'));
     on('view-3d', open3dView);
     on('view-video', openVideo);
     const sf = $('#search-form');
@@ -1705,11 +1719,61 @@
     } catch { /* not supported */ }
   }
 
+  // ------------------------------------------------------------ location help
+  const UA = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIPad = /iPad/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(UA);
+  const inAppBrowser = /FBAN|FBAV|Instagram|Snapchat|TikTok|musical_ly|Line\//i.test(UA);
+  async function geoState() {
+    try { return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch { return 'unknown'; }
+  }
+
+  function showLocationHelp(reason) {
+    const title = {
+      blocked: '📍 Location is turned off for this game',
+      rough: '📍 This device’s location is too rough',
+      none: '📍 No location is coming through',
+    }[reason] || '📍 Location not working?';
+    const steps = isIOS ? [
+      'Open the Settings app → Privacy & Security → Location Services, and turn Location Services on.',
+      /CriOS/.test(UA) ? 'In the same list, tap Chrome → pick “While Using the App” → turn on Precise Location.'
+                       : 'In the same list, tap Safari Websites → pick “While Using the App” → turn on Precise Location.',
+      ...(/CriOS/.test(UA) ? [] : ['Back in Safari, tap the aA button next to the web address → Website Settings → Location → Allow.']),
+      'Come back here and tap Try again.',
+    ] : isAndroid ? [
+      'Swipe down from the top of the screen and turn Location on.',
+      'In Chrome, tap the icon left of the web address → Permissions → Location → Allow.',
+      'Come back here and tap Try again.',
+    ] : [
+      'Click the icon left of the web address → Location → Allow.',
+      'Come back here and tap Try again.',
+    ];
+    openModal(`
+      <h2 style="margin-top:0">${title}</h2>
+      ${inAppBrowser ? '<p class="loc-warn">⚠️ You opened the game inside another app. Open it in Safari or Chrome instead (tap ⋯ → Open in browser).</p>' : ''}
+      ${isIPad || reason === 'rough' ? '<p class="loc-warn">iPads without a SIM card have no GPS — their location is only guessed from Wi-Fi, so they can’t draw a map by walking. Tap the corners on the map instead, or play with QR-code flags.</p>' : ''}
+      <p class="muted" style="margin-bottom:4px">How to turn location on:</p>
+      <ol class="loc-steps">${steps.map((x) => `<li>${x}</li>`).join('')}</ol>
+      <button class="btn big" id="loc-retry" style="margin-top:10px">🔄 Try again</button>
+      <button class="btn primary big" id="loc-tap" style="margin-top:8px">✋ Tap corners on the map instead</button>`);
+    $('#loc-retry').onclick = () => location.reload();
+    $('#loc-tap').onclick = () => {
+      closeModal();
+      if (rec) stopRecording(false);
+      const q = $('#search-q');
+      if (q && !gpsPos) q.focus();
+      toast('Find your place on the map (search it if you need to), then tap each corner of the play area. Drag a dot to fix it.', 9000);
+    };
+  }
+
   const REC_MAX_ACC = 50; // metres; rougher readings are skipped
 
   async function startRecording({ camera = false } = {}) {
     if (rec) return;
-    if (!navigator.geolocation) return toast('This device can’t share its location');
+    if (!navigator.geolocation) return showLocationHelp('none');
+    if (await geoState() === 'denied') return showLocationHelp('blocked');
+    if (rec) return;
     rec = { pts: [], chunks: [], startedAt: Date.now(), dist: 0, acc: null, shape: null, bestAcc: Infinity, readings: 0,
             recent: [], corners: [], cornerMarks: [], cornerShape: null };
     $('#rec').classList.remove('hidden');
@@ -1738,7 +1802,7 @@
       (p) => addRecPoint([p.coords.latitude, p.coords.longitude], p.coords.accuracy),
       (err) => {
         // Timeouts are normal while GPS warms up; only complain once if it's actually blocked.
-        if (err.code === 1 && rec && !rec.warned) { rec.warned = true; toast('Location is blocked — allow location access to record the area', 6000); }
+        if (err.code === 1 && rec && !rec.warned) { rec.warned = true; updateRecUi(); showLocationHelp('blocked'); }
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
@@ -1800,6 +1864,8 @@
       tip = 'Walk along the edge. At each corner, stop for a second and tap 📍 Corner here.';
     }
     $('#rec-tip').textContent = tip;
+    const stuck = rec.warned || (rec.acc == null && waited > 12000) || (rec.acc != null && rec.acc > REC_MAX_ACC && waited > 15000);
+    $('#rec-help').classList.toggle('hidden', !stuck || nc > 0);
   }
 
   // 📍 Save the spot you're standing on as a corner of the play area.
@@ -1876,7 +1942,8 @@
         ? `Your device’s location was too rough (around ±${Math.round(r.acc)} m), so the map couldn’t be drawn. Try with a phone outdoors, or tap corners on the map instead.`
         : !r.readings ? 'No location came through. Allow location for this browser, then try again outdoors.'
         : `Only ${Math.round(r.dist)} m was drawn — walk all the way around the area (at least 30 m).`;
-      toast(why, 8000);
+      if (!r.readings || mostlyRough) showLocationHelp(r.readings ? 'rough' : 'none');
+      else toast(why, 8000);
       return;
     }
     const gap = Maps.distance(r.pts[r.pts.length - 1], r.pts[0]);
@@ -1917,6 +1984,7 @@
   }
 
   $('#rec-stop').onclick = () => stopRecording(true);
+  $('#rec-help').onclick = () => showLocationHelp(rec && rec.warned ? 'blocked' : rec && rec.acc != null ? 'rough' : 'none');
   $('#rec-cancel').onclick = () => { if (confirm('Throw away this recording?')) stopRecording(false); };
 
   async function previewAndConfirm() {
