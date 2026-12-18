@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" fill="none" role="img" aria-label="NEXORA icon">
+<title>NEXORA icon</title>
+<defs><linearGradient id="g" x1="4.0" y1="2.0" x2="38.0" y2="40.0" gradientUnits="userSpaceOnUse"><stop stop-color="#A78BFA"/><stop offset="0.55" stop-color="#8B5CF6"/><stop offset="1" stop-color="#6D5DFB"/></linearGradient></defs>
+<rect x="0" y="0" width="40" height="40" rx="11.0" fill="url(#g)"/>
+<path d="M12.5 28.5V12.5L27.5 27.5V18.0" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="27.5" cy="11.8" r="2.3" fill="#fff"/>
+</svg>
